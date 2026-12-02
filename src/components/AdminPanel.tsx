@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Sugerencia, Administrador } from '../types';
-import { sqliteService, validateSugerenciaInput } from '../db/sqlite';
+import { sqliteService, validateSugerenciaInput, type BackendSyncMode } from '../db/sqlite';
 import {
   COUNTRY_CODES,
   DEFAULT_COUNTRY_CODE,
@@ -53,6 +53,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [sugerencias, setSugerencias] = useState<Sugerencia[]>([]);
   const [administradores, setAdministradores] = useState<Administrador[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [syncMode, setSyncMode] = useState<BackendSyncMode>(() => sqliteService.getSyncMode());
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'sugerencias' | 'administradores' | 'python'>('sugerencias');
 
@@ -143,10 +144,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   }, [onRefresh, onPublicCountSync]);
 
-  // Suscripción global en tiempo real a Firestore + recarga automática al enfocar ventana
+  // Suscripción global en tiempo real + recarga automática al enfocar ventana
   useEffect(() => {
     let isMounted = true;
     void sqliteService.ensureInitialSeed();
+
+    const unsubSyncMode = sqliteService.subscribeSyncMode((mode) => {
+      if (isMounted) setSyncMode(mode);
+    });
 
     const unsubSugerencias = sqliteService.subscribeSugerencias(
       (items) => {
@@ -199,6 +204,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     return () => {
       isMounted = false;
+      unsubSyncMode();
       unsubSugerencias();
       unsubAdmins();
       window.removeEventListener('focus', handleFocusSync);
@@ -947,6 +953,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         </div>
 
+        {/* Aviso informativo únicamente en modo estático GitHub Pages (sin backend remoto configurado) */}
+        {syncMode === 'static-pages' && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-sm font-semibold flex items-start gap-3 shadow-sm">
+            <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <p>
+              Estás usando la versión estática publicada en <strong>GitHub Pages</strong> (cargada con{' '}
+              <code className="bg-amber-100 px-1.5 py-0.5 rounded">api_sugerencias.json</code>). Todas las funciones
+              del panel operan en tu navegador; para sincronizar datos en tiempo real entre distintos dispositivos desde
+              GitHub Pages, configura la variable <code className="bg-amber-100 px-1.5 py-0.5 rounded">VITE_API_BASE_URL</code> en
+              GitHub Actions apuntando a tu servidor público con Cloud SQL.
+            </p>
+          </div>
+        )}
+
         {/* Notificación de acciones (eliminaciones, actualizaciones) */}
         {feedbackMessage && (
           <div
@@ -1690,7 +1710,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <span className="font-mono font-bold text-xs text-sky-800 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200">
                     tests/test_basic.py
                   </span>
-                  <span className="text-xs font-bold text-emerald-700">7 Pruebas OK</span>
+                  <span className="text-xs font-bold text-emerald-700">9 Pruebas OK</span>
                 </div>
                 <h4 className="font-bold text-sm text-[#1F2E24]">Suite de Pruebas</h4>
                 <p className="text-xs text-[#4A5A4E] leading-relaxed">

@@ -1,6 +1,6 @@
 -- ==========================================================
 -- EcoGuía3R · Dump de Base de Datos SQLite
--- Generado: 2026-12-02 02:30:41
+-- Generado: 2026-12-02 19:07:39
 -- ==========================================================
 PRAGMA foreign_keys=OFF;
 BEGIN TRANSACTION;
@@ -19,11 +19,11 @@ CREATE TABLE sugerencias (
             mensaje TEXT DEFAULT '',
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
-INSERT INTO "sugerencias" VALUES(1,'María Gómez','maria.gomez@eco.co','+57 300 412 8890','Ingeniera Ambiental','Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.','2026-12-02 02:30:41');
-INSERT INTO "sugerencias" VALUES(2,'  Carlos   Rojas ','carlos.rojas(at)udea','ext. 402 / no tiene cel','docente  UNIV.','Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.','2026-12-02 02:30:41');
-INSERT INTO "sugerencias" VALUES(3,'VaLeNtInA cAsTrO','valen.castro@gmail.com','+57 321-ABC-5512 ##','  ing. anbiental / recicladora ','Me gustaría que compartieran talleres sencillos de compostaje casero.','2026-12-02 02:30:41');
-INSERT INTO "sugerencias" VALUES(4,'Anonimo 123','','00','','   Solo probando registro con campos vacíos y símbolos @#$%   ','2026-12-02 02:30:41');
-INSERT INTO "sugerencias" VALUES(5,'','sin_nombre@test','','ESTUDIANTE / voluntario','','2026-12-02 02:30:41');
+INSERT INTO "sugerencias" VALUES(1,'María Gómez','maria.gomez@eco.co','+57 300 412 8890','Ingeniera Ambiental','Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.','2026-12-02 19:06:59');
+INSERT INTO "sugerencias" VALUES(2,'  Carlos   Rojas ','carlos.rojas(at)udea','ext. 402 / no tiene cel','docente  UNIV.','Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.','2026-12-02 19:06:59');
+INSERT INTO "sugerencias" VALUES(3,'VaLeNtInA cAsTrO','valen.castro@gmail.com','+57 321-ABC-5512 ##','  ing. anbiental / recicladora ','Me gustaría que compartieran talleres sencillos de compostaje casero.','2026-12-02 19:06:59');
+INSERT INTO "sugerencias" VALUES(4,'Anonimo 123','','00','','   Solo probando registro con campos vacíos y símbolos @#$%   ','2026-12-02 19:06:59');
+INSERT INTO "sugerencias" VALUES(5,'','sin_nombre@test','','ESTUDIANTE / voluntario','','2026-12-02 19:06:59');
 DELETE FROM "sqlite_sequence";
 INSERT INTO "sqlite_sequence" VALUES('administradores',1);
 INSERT INTO "sqlite_sequence" VALUES('sugerencias',5);

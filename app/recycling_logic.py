@@ -216,7 +216,7 @@ def obtener_estadisticas_db(db_path: str = "instance/app.db") -> Dict[str, Any]:
 
         return {
             "estado": "activo",
-            "ruta_db": str(path.resolve()),
+            "ruta_db": str(path),
             "total_sugerencias": total_sug,
             "total_administradores": total_admin,
             "ultimas_sugerencias": ultimas,

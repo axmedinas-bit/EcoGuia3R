@@ -1,6 +1,6 @@
 -- ==========================================================
 -- EcoGuía3R · Esquema DDL de Tablas e Índices (SQLite)
--- Generado: 2026-12-02 02:30:41
+-- Generado: 2026-12-02 19:07:39
 -- ==========================================================
 
 CREATE TABLE administradores (

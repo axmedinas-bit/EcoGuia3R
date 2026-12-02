@@ -99,10 +99,14 @@ Este repositorio incluye un flujo de trabajo de GitHub Actions en `.github/workf
    - En **Build and deployment** -> **Source**, selecciona: **GitHub Actions**.
 
 3. Cada vez que hagas `git push` a `main` o `master`, GitHub Actions ejecutará automáticamente:
-   - Configuración de Python 3.10 y Node.js 20.
-   - Ejecución de pruebas unitarias (`python -m unittest discover tests`).
-   - `python build_pages.py` para compilar y preparar los artefactos.
+   - Configuración de Python 3.10 y Node.js 22.
+   - Verificación de tipos TypeScript (`npm run lint`) y pruebas unitarias (`python -m unittest discover tests`).
+   - `python build_pages.py` para compilar y preparar los artefactos en `dist/` (con `.nojekyll`, `404.html`, `api_sugerencias.json`, `ecoguia_database.sql`, `ecoguia_schema.sql` y `reporte_ambiental.html`).
    - Despliegue en: `https://TU-USUARIO.github.io/EcoGuia3R/`.
+
+4. **Sincronización global opcional desde GitHub Pages:**
+   - Sin configuración adicional, GitHub Pages funciona de forma autónoma con inicio de sesión clásico (`admin` / `admin123`), Buzón Ciudadano, `telefono`, `profesion`, soporte para datos sucios, autoguardado y descargas SQL/Excel.
+   - Si deseas que la versión publicada en GitHub Pages se sincronice en tiempo real con tu base de datos global **Cloud SQL (PostgreSQL)**, agrega la variable `VITE_API_BASE_URL` en **Settings -> Secrets and variables -> Actions -> Variables** apuntando a la URL pública de tu servidor `server.ts` (el backend ya permite peticiones CORS desde `https://*.github.io`).
 
 ---
 

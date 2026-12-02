@@ -130,9 +130,14 @@ def init_sqlite_database():
 def build_web_assets():
     """Ejecuta el build de Vite para generar los archivos estáticos en dist/."""
     print("🚀 Compilando la aplicación web para GitHub Pages...")
-    res = subprocess.run(["npm", "run", "build"], capture_output=True, text=True)
+    res = subprocess.run(
+        ["npm", "run", "build"],
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
+    )
     if res.returncode != 0:
-        print("❌ Error compilando Vite:", res.stderr)
+        print("❌ Error compilando Vite:", res.stdout, res.stderr)
         sys.exit(1)
     
     print("✅ Artefactos estáticos compilados exitosamente en dist/")

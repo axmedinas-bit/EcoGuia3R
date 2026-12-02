@@ -38,6 +38,43 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  const extraOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const appUrlOrigin = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (appUrlOrigin && /^https?:\/\//i.test(appUrlOrigin)) {
+    try {
+      extraOrigins.push(new URL(appUrlOrigin).origin);
+    } catch {
+      // Ignorar APP_URL no válida
+    }
+  }
+
+  const isAllowedCorsOrigin = (origin: string): boolean => {
+    const clean = origin.trim().replace(/\/+$/, '');
+    if (!clean) return false;
+    if (extraOrigins.includes(clean)) return true;
+    if (/^https:\/\/[a-z0-9-]+\.github\.io$/i.test(clean)) return true;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) return true;
+    return false;
+  };
+
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && isAllowedCorsOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
@@ -238,6 +275,10 @@ async function startServer() {
       const msg = error instanceof Error ? error.message : 'No se pudo eliminar el administrador.';
       res.status(500).json({ success: false, error: msg });
     }
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ success: false, error: 'Ruta API no encontrada.' });
   });
 
   if (!isProd) {
