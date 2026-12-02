@@ -1,6 +1,6 @@
 -- ==========================================================
 -- EcoGuía3R · Esquema DDL de Tablas e Índices (SQLite)
--- Generado: 2026-12-02 01:59:17
+-- Generado: 2026-12-02 02:30:41
 -- ==========================================================
 
 CREATE TABLE administradores (
@@ -13,9 +13,11 @@ CREATE TABLE sqlite_sequence(name,seq);
 
 CREATE TABLE sugerencias (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre TEXT NOT NULL,
-            correo TEXT NOT NULL,
-            mensaje TEXT NOT NULL,
+            nombre TEXT DEFAULT '',
+            correo TEXT DEFAULT '',
+            telefono TEXT DEFAULT '',
+            profesion TEXT DEFAULT '',
+            mensaje TEXT DEFAULT '',
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        , telefono TEXT NOT NULL DEFAULT '', profesion TEXT NOT NULL DEFAULT '');
+        );
 

@@ -46,15 +46,15 @@ def init_sqlite_database():
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
     
-    # Tabla sugerencias
+    # Tabla sugerencias (esquema flexible para soportar datos libres o atípicos)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS sugerencias (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre TEXT NOT NULL,
-            correo TEXT NOT NULL,
-            telefono TEXT NOT NULL DEFAULT '',
-            profesion TEXT NOT NULL DEFAULT '',
-            mensaje TEXT NOT NULL,
+            nombre TEXT DEFAULT '',
+            correo TEXT DEFAULT '',
+            telefono TEXT DEFAULT '',
+            profesion TEXT DEFAULT '',
+            mensaje TEXT DEFAULT '',
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -63,9 +63,9 @@ def init_sqlite_database():
     cur.execute("PRAGMA table_info(sugerencias)")
     columnas = {row[1] for row in cur.fetchall()}
     if "telefono" not in columnas:
-        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT DEFAULT ''")
     if "profesion" not in columnas:
-        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT DEFAULT ''")
     
     # Tabla administradores
     cur.execute("""
@@ -83,13 +83,15 @@ def init_sqlite_database():
         VALUES (1, 'admin', ?)
     """, (admin_hash,))
     
-    # Sugerencias iniciales si la tabla está vacía
+    # Sugerencias iniciales si la tabla está vacía (incluye ejemplos limpios y sucios)
     cur.execute("SELECT count(*) FROM sugerencias")
     count = cur.fetchone()[0]
     sugerencias_iniciales = [
-        ("María Gómez", "maria.gomez@eco.co", "+57 300 412 8890", "Ingeniera Ambiental", "Instalar puntos limpios de pilas y bombillos posconsumo en los parques."),
-        ("Carlos Rojas", "carlos.rojas@udea.edu.co", "+57 314 785 2034", "Docente Universitario", "Agregar infografías descargables para las zonas comunes de conjuntos residenciales."),
-        ("Valentina Castro", "valen.castro@gmail.com", "+57 321 904 5512", "Diseñadora Gráfica", "Talleres comunitarios de compostaje para aprovechar la caneca verde.")
+        ("María Gómez", "maria.gomez@eco.co", "+57 300 412 8890", "Ingeniera Ambiental", "Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio."),
+        ("  Carlos   Rojas ", "carlos.rojas(at)udea", "ext. 402 / no tiene cel", "docente  UNIV.", "Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir."),
+        ("VaLeNtInA cAsTrO", "valen.castro@gmail.com", "+57 321-ABC-5512 ##", "  ing. anbiental / recicladora ", "Me gustaría que compartieran talleres sencillos de compostaje casero."),
+        ("Anonimo 123", "", "00", "", "   Solo probando registro con campos vacíos y símbolos @#$%   "),
+        ("", "sin_nombre@test", "", "ESTUDIANTE / voluntario", "")
     ]
     if count == 0:
         cur.executemany("""
@@ -99,6 +101,8 @@ def init_sqlite_database():
     else:
         # Actualizar registros semilla iniciales si quedaron sin telefono o profesion tras migración
         for nom, cor, tel, prof, _ in sugerencias_iniciales:
+            if not cor:
+                continue
             cur.execute("""
                 UPDATE sugerencias
                 SET telefono = CASE WHEN COALESCE(telefono, '') = '' THEN ? ELSE telefono END,

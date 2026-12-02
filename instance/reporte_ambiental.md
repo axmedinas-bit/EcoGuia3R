@@ -1,14 +1,14 @@
 # 🌿 EcoGuía3R · Informe de Gestión y Lógica Ambiental
 > Generado automáticamente por `report_generator.py` con Python 3.
-> Fecha de corte: 2026-12-02 01:59:18
+> Fecha de corte: 2026-12-02 02:30:43
 
 ## 📌 Resumen Ejecutivo
-- **Total sugerencias recibidas:** 3
+- **Total sugerencias recibidas:** 5
 - **Administradores activos:** 1
-- **Estimado de residuos separados en origen:** 75.0 kg
-- **Reducción de huella de carbono:** 74.2 kg de CO₂ equivalente
-- **Ahorro de agua potable estimado:** 1477.5 litros
-- **Ahorro de energía en manufactura:** 295.5 kWh
+- **Estimado de residuos separados en origen:** 125.0 kg
+- **Reducción de huella de carbono:** 123.8 kg de CO₂ equivalente
+- **Ahorro de agua potable estimado:** 2462.5 litros
+- **Ahorro de energía en manufactura:** 492.5 kWh
 
 ## 🎨 Código de Colores según Resolución 2184
 1. **Contenedor Blanco:** Residuos aprovechables limpios y secos (plásticos, vidrios, metales, papeles y cartones).

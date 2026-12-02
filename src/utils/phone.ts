@@ -5,6 +5,7 @@ export interface CountryCodeOption {
 }
 
 export const COUNTRY_CODES: CountryCodeOption[] = [
+  { code: '', country: 'Sin indicativo / Libre', flag: '🌐' },
   { code: '+57', country: 'Colombia', flag: '🇨🇴' },
   { code: '+52', country: 'México', flag: '🇲🇽' },
   { code: '+34', country: 'España', flag: '🇪🇸' },
@@ -30,52 +31,53 @@ export const COUNTRY_CODES: CountryCodeOption[] = [
 export const DEFAULT_COUNTRY_CODE = '+57';
 
 /**
- * Combina el indicativo del país y el número local limpio en una sola cadena.
+ * Combina el indicativo del país y el número/texto ingresado sin restringir caracteres ni espacios.
  */
 export function formatPhoneWithCountryCode(countryCode: string, localNumber: string): string {
-  const cleanCode = (countryCode || DEFAULT_COUNTRY_CODE).trim();
-  const cleanLocal = localNumber.trim().replace(/\s+/g, ' ');
-  if (!cleanLocal) return '';
-  if (cleanLocal.startsWith('+')) return cleanLocal;
-  return `${cleanCode} ${cleanLocal}`;
+  const safeCode = typeof countryCode === 'string' ? countryCode : '';
+  const safeLocal = typeof localNumber === 'string' ? localNumber : '';
+
+  if (!safeLocal) return '';
+  if (!safeCode || safeLocal.trimStart().startsWith('+')) {
+    return safeLocal;
+  }
+  return `${safeCode} ${safeLocal}`;
 }
 
 /**
- * Separa un teléfono guardado (ej. "+57 300 412 8890") en { countryCode, localNumber }.
- * Retrocompatible con registros antiguos sin prefijo o vacíos.
+ * Separa un teléfono guardado en { countryCode, localNumber }.
+ * Si es texto libre sin indicativo reconocido, conserva el texto intacto con indicativo vacío ('').
  */
 export function parsePhoneWithCountryCode(fullPhone?: string): {
   countryCode: string;
   localNumber: string;
 } {
-  const raw = (fullPhone || '').trim();
+  const raw = typeof fullPhone === 'string' ? fullPhone : '';
   if (!raw) {
-    return { countryCode: DEFAULT_COUNTRY_CODE, localNumber: '' };
+    return { countryCode: '', localNumber: '' };
   }
 
-  // Ordenar por longitud descendente para evitar que '+1' coincida antes que '+1-809' o '+593'
-  const sorted = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length);
+  const sorted = [...COUNTRY_CODES]
+    .filter(c => c.code !== '')
+    .sort((a, b) => b.code.length - a.code.length);
+
   for (const item of sorted) {
     if (raw === item.code || raw.startsWith(item.code + ' ') || raw.startsWith(item.code + '-')) {
-      const rest = raw.slice(item.code.length).replace(/^[\s-]+/, '').trim();
+      const rest = raw.slice(item.code.length + (raw.length > item.code.length ? 1 : 0));
       return { countryCode: item.code, localNumber: rest };
     }
     if (raw.startsWith(item.code)) {
-      const rest = raw.slice(item.code.length).trim();
+      const rest = raw.slice(item.code.length);
       return { countryCode: item.code, localNumber: rest };
     }
   }
 
-  return { countryCode: DEFAULT_COUNTRY_CODE, localNumber: raw };
+  return { countryCode: '', localNumber: raw };
 }
 
 /**
- * Valida que el número local tenga formato telefónico básico válido (solo dígitos, espacios, guiones o paréntesis, 7-15 dígitos).
+ * Modo permisivo para pruebas con datos sucios: acepta cualquier cadena o valor vacío.
  */
-export function isValidPhoneNumber(localOrFullPhone: string): boolean {
-  const trimmed = localOrFullPhone.trim();
-  if (!trimmed) return false;
-  if (!/^[+\d\s()-]+$/.test(trimmed)) return false;
-  const digits = trimmed.replace(/\D/g, '');
-  return digits.length >= 7 && digits.length <= 15;
+export function isValidPhoneNumber(_localOrFullPhone: string): boolean {
+  return true;
 }

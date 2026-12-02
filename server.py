@@ -11,12 +11,11 @@ Uso:
 
 import sys
 import os
-import re
 import json
 import sqlite3
 import argparse
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse
 from pathlib import Path
 
 # Añadir directorio actual al path
@@ -34,11 +33,18 @@ DEFAULT_HOST = "0.0.0.0"
 DB_PATH = Path("instance/app.db")
 
 
-def _validar_telefono(telefono: str) -> bool:
-    if not telefono or not re.match(r"^[+\d\s()-]+$", telefono):
-        return False
-    digitos = re.sub(r"\D", "", telefono)
-    return 7 <= len(digitos) <= 15
+def _coerce_text(valor) -> str:
+    if valor is None:
+        return ""
+    return str(valor)
+
+
+def _combinar_telefono(pais_codigo, telefono_raw) -> str:
+    codigo = _coerce_text(pais_codigo).strip()
+    tel = _coerce_text(telefono_raw)
+    if not tel or not codigo or tel.lstrip().startswith("+"):
+        return tel
+    return f"{codigo} {tel}"
 
 
 def asegurar_base_de_datos():
@@ -50,11 +56,11 @@ def asegurar_base_de_datos():
     cur.execute("""
         CREATE TABLE IF NOT EXISTS sugerencias (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre TEXT NOT NULL,
-            correo TEXT NOT NULL,
-            telefono TEXT NOT NULL DEFAULT '',
-            profesion TEXT NOT NULL DEFAULT '',
-            mensaje TEXT NOT NULL,
+            nombre TEXT DEFAULT '',
+            correo TEXT DEFAULT '',
+            telefono TEXT DEFAULT '',
+            profesion TEXT DEFAULT '',
+            mensaje TEXT DEFAULT '',
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -63,9 +69,9 @@ def asegurar_base_de_datos():
     cur.execute("PRAGMA table_info(sugerencias)")
     columnas = {row[1] for row in cur.fetchall()}
     if "telefono" not in columnas:
-        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT DEFAULT ''")
     if "profesion" not in columnas:
-        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT DEFAULT ''")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS administradores (
@@ -84,16 +90,20 @@ def asegurar_base_de_datos():
             ("admin", "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9")
         )
 
-    # Verificar si hay sugerencias iniciales
+    # Verificar si hay sugerencias iniciales (incluyendo ejemplos con datos sucios/atípicos)
     cur.execute("SELECT COUNT(*) FROM sugerencias")
     if cur.fetchone()[0] == 0:
-        cur.execute("""
-            INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje)
-            VALUES 
-            ('María Gómez', 'maria.gomez@eco.co', '+57 300 412 8890', 'Ingeniera Ambiental', 'Sugerimos instalar canecas de código de colores en el parque principal.'),
-            ('Carlos Rojas', 'carlos.rojas@udea.edu.co', '+57 314 785 2034', 'Docente Universitario', 'Excelente guía para aprender a separar plásticos y orgánicos.'),
-            ('Valentina Castro', 'valen.castro@gmail.com', '+57 321 904 5512', 'Diseñadora Gráfica', 'Talleres comunitarios de compostaje para aprovechar la caneca verde.')
-        """)
+        sugerencias_iniciales = [
+            ("María Gómez", "maria.gomez@eco.co", "+57 300 412 8890", "Ingeniera Ambiental", "Sugerimos instalar canecas de código de colores en el parque principal."),
+            ("  Carlos   Rojas ", "carlos.rojas(at)udea", "ext. 402 / no tiene cel", "docente  UNIV.", "Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir."),
+            ("VaLeNtInA cAsTrO", "valen.castro@gmail.com", "+57 321-ABC-5512 ##", "  ing. anbiental / recicladora ", "Me gustaría que compartieran talleres sencillos de compostaje casero."),
+            ("Anonimo 123", "", "00", "", "   Solo probando registro con campos vacíos y símbolos @#$%   "),
+            ("", "sin_nombre@test", "", "ESTUDIANTE / voluntario", "")
+        ]
+        cur.executemany(
+            "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
+            sugerencias_iniciales
+        )
 
     conn.commit()
     conn.close()
@@ -200,31 +210,17 @@ class EcoGuiaHTTPRequestHandler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/sugerencias":
-            nombre = str(data.get("nombre", "")).strip()
-            correo = str(data.get("correo", "")).strip()
-            pais_codigo = str(data.get("pais_codigo", "+57")).strip()
-            telefono_raw = str(data.get("telefono", "")).strip()
-            telefono = (
-                telefono_raw
-                if telefono_raw.startswith("+") or not telefono_raw
-                else f"{pais_codigo} {telefono_raw}".strip()
-            )
-            profesion = str(data.get("profesion", "")).strip()
-            mensaje = str(data.get("mensaje", "")).strip()
-
-            if not nombre or not correo or not telefono_raw or not profesion or not mensaje:
-                self._responder_json({
-                    "exito": False,
-                    "error": "Todos los campos (nombre, correo, teléfono, profesión y mensaje) son obligatorios."
-                }, 400)
+            if not isinstance(data, dict):
+                self._responder_json({"exito": False, "error": "El cuerpo debe ser un objeto JSON"}, 400)
                 return
 
-            if not _validar_telefono(telefono):
-                self._responder_json({
-                    "exito": False,
-                    "error": "Formato de teléfono inválido (debe incluir entre 7 y 15 dígitos)."
-                }, 400)
-                return
+            nombre = _coerce_text(data.get("nombre", ""))
+            correo = _coerce_text(data.get("correo", ""))
+            pais_codigo = data.get("pais_codigo", "")
+            telefono_raw = data.get("telefono", "")
+            telefono = _combinar_telefono(pais_codigo, telefono_raw)
+            profesion = _coerce_text(data.get("profesion", ""))
+            mensaje = _coerce_text(data.get("mensaje", ""))
 
             conn = sqlite3.connect(str(DB_PATH))
             cur = conn.cursor()

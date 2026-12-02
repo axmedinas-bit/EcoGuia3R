@@ -134,11 +134,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   ) =>
     JSON.stringify({
       id: id ?? null,
-      nombre: nombre.trim(),
-      correo: correo.trim(),
-      telefono: telefono.trim().replace(/\s+/g, ' '),
-      profesion: profesion.trim(),
-      mensaje: mensaje.trim(),
+      nombre,
+      correo,
+      telefono,
+      profesion,
+      mensaje,
     });
 
   const clearNewAutoSaveTimer = () => {
@@ -260,16 +260,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     [newNombre, newCorreo, newPaisCodigo, newTelefonoLocal, newProfesion, newMensaje, reloadData]
   );
 
-  // Debounced autosave (650ms) for new record creation
+  // Debounced autosave (650ms) for new record creation (modo permisivo para datos sucios)
   useEffect(() => {
     if (!isCreatingSugerencia) return;
 
     const hasAnyInput =
-      newNombre.trim() !== '' ||
-      newCorreo.trim() !== '' ||
-      newTelefonoLocal.trim() !== '' ||
-      newProfesion.trim() !== '' ||
-      newMensaje.trim() !== '';
+      newNombre !== '' ||
+      newCorreo !== '' ||
+      newTelefonoLocal !== '' ||
+      newProfesion !== '' ||
+      newMensaje !== '';
 
     if (!hasAnyInput && activeNewIdRef.current === null) {
       setSaveState({ status: 'idle', label: 'Sincronizado con la base de datos' });
@@ -290,23 +290,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       return;
     }
 
-    const validationError = validateSugerenciaInput({
-      nombre: newNombre,
-      correo: newCorreo,
-      telefono: telefonoCompleto,
-      profesion: newProfesion,
-      mensaje: newMensaje,
-    });
-
     clearNewAutoSaveTimer();
-
-    if (validationError) {
-      setSaveState({
-        status: 'pending',
-        label: 'Completa los campos obligatorios para autoguardar',
-      });
-      return;
-    }
 
     setNewFormError('');
     setSaveState({ status: 'pending', label: 'Escribiendo... autoguardado pendiente' });
@@ -505,20 +489,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     if (snapshot === lastEditSavedSnapshotRef.current) return;
 
-    const validationError = validateSugerenciaInput({
-      nombre: editNombre,
-      correo: editCorreo,
-      telefono: telefonoCompleto,
-      profesion: editProfesion,
-      mensaje: editMensaje,
-    });
-
     clearEditAutoSaveTimer();
-
-    if (validationError) {
-      setSaveState({ status: 'pending', label: 'Completa los campos obligatorios' });
-      return;
-    }
 
     setEditError('');
     setSaveState({ status: 'pending', label: 'Editando... autoguardado pendiente' });
@@ -554,8 +525,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  // Explicit "Guardar en base de datos" button handler
-  const handleForceSaveToDatabase = () => {
+  // Explicit "Guardar en base de datos" / "Guardar ahora" handler
+  const handleForceSaveToDatabase = (forceCreateEmpty = false) => {
     clearNewAutoSaveTimer();
     clearEditAutoSaveTimer();
 
@@ -576,22 +547,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     if (isCreatingSugerencia) {
       const hasAnyInput =
-        newNombre.trim() !== '' ||
-        newCorreo.trim() !== '' ||
-        newTelefonoLocal.trim() !== '' ||
-        newProfesion.trim() !== '' ||
-        newMensaje.trim() !== '';
+        newNombre !== '' ||
+        newCorreo !== '' ||
+        newTelefonoLocal !== '' ||
+        newProfesion !== '' ||
+        newMensaje !== '';
 
-      if (hasAnyInput || activeNewIdRef.current !== null) {
-        const ok = persistNewRecord(true);
-        if (!ok) {
-          setFeedbackMessage({
-            type: 'error',
-            text: 'Revisa los campos obligatorios del nuevo registro antes de guardar.',
-          });
-          setTimeout(() => setFeedbackMessage(null), 4000);
-          return;
-        }
+      if (hasAnyInput || activeNewIdRef.current !== null || forceCreateEmpty) {
+        persistNewRecord(true);
       }
     }
 
@@ -770,11 +733,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const filtered = sugerencias.filter(s =>
-    s.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    s.correo.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (s.telefono || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (s.profesion || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    s.mensaje.toLowerCase().includes(searchTerm.toLowerCase())
+    String(s.nombre ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    String(s.correo ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    String(s.telefono ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    String(s.profesion ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    String(s.mensaje ?? '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -840,7 +803,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {/* Botón explícito de guardado en base de datos */}
             <button
               type="button"
-              onClick={handleForceSaveToDatabase}
+              onClick={() => handleForceSaveToDatabase(false)}
               className="btn-shine px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-[#2E7D32] hover:bg-[#1B5E20] active:scale-95 text-white transition-all cursor-pointer flex items-center gap-2 shadow-md hover:shadow-lg"
               title="Guardar cambios pendientes y sincronizar con la base de datos"
             >
@@ -1031,7 +994,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       )}
                     </div>
                     <p className="text-xs text-[#4A5A4E] mt-0.5">
-                      Al completar los campos obligatorios se guardará automáticamente en la base de datos tras 650 ms sin duplicar filas.
+                      Al escribir cualquier campo se guardará automáticamente tras 650 ms (permite texto libre y datos de prueba).
                     </p>
                   </div>
 
@@ -1045,7 +1008,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={handleForceSaveToDatabase}
+                      onClick={() => handleForceSaveToDatabase(true)}
                       className="px-4 py-2 rounded-xl bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
                     >
                       <Save className="w-3.5 h-3.5" />
@@ -1064,37 +1027,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                      Nombre completo <span className="text-rose-500">*</span>
+                      Nombre completo
                     </label>
                     <input
                       type="text"
                       value={newNombre}
                       onChange={(e) => setNewNombre(e.target.value)}
-                      onBlur={() => persistNewRecord(false)}
+                      onBlur={() => {
+                        if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
+                          persistNewRecord(false);
+                        }
+                      }}
                       placeholder="Ej. Laura Mendoza"
-                      required
                       className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                      Correo electrónico <span className="text-rose-500">*</span>
+                      Correo electrónico
                     </label>
                     <input
-                      type="email"
+                      type="text"
                       value={newCorreo}
                       onChange={(e) => setNewCorreo(e.target.value)}
-                      onBlur={() => persistNewRecord(false)}
-                      placeholder="laura@ejemplo.com"
-                      required
+                      onBlur={() => {
+                        if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
+                          persistNewRecord(false);
+                        }
+                      }}
+                      placeholder="laura@ejemplo.com o texto libre"
                       className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                      Teléfono <span className="text-rose-500">*</span>
+                      Teléfono
                     </label>
                     <div className="flex gap-1.5">
                       <select
@@ -1104,18 +1073,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         className="w-28 shrink-0 bg-[#F4FBF5] text-[#1F2E24] text-xs font-bold rounded-xl px-2 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] cursor-pointer"
                       >
                         {COUNTRY_CODES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.flag} {c.code} ({c.country})
+                          <option key={c.code || 'none'} value={c.code}>
+                            {c.flag} {c.code ? `${c.code} (${c.country})` : c.country}
                           </option>
                         ))}
                       </select>
                       <input
-                        type="tel"
+                        type="text"
                         value={newTelefonoLocal}
                         onChange={(e) => setNewTelefonoLocal(e.target.value)}
-                        onBlur={() => persistNewRecord(false)}
-                        placeholder="300 412 8890"
-                        required
+                        onBlur={() => {
+                          if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
+                            persistNewRecord(false);
+                          }
+                        }}
+                        placeholder="300 412 8890 o texto libre"
                         className="w-full min-w-0 bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                       />
                     </div>
@@ -1123,15 +1095,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                      Profesión <span className="text-rose-500">*</span>
+                      Profesión
                     </label>
                     <input
                       type="text"
                       value={newProfesion}
                       onChange={(e) => setNewProfesion(e.target.value)}
-                      onBlur={() => persistNewRecord(false)}
+                      onBlur={() => {
+                        if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
+                          persistNewRecord(false);
+                        }
+                      }}
                       placeholder="Ej. Bióloga"
-                      required
                       className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                     />
                   </div>
@@ -1139,15 +1114,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                    Mensaje o propuesta <span className="text-rose-500">*</span>
+                    Mensaje o propuesta
                   </label>
                   <textarea
                     rows={2}
                     value={newMensaje}
                     onChange={(e) => setNewMensaje(e.target.value)}
-                    onBlur={() => persistNewRecord(false)}
+                    onBlur={() => {
+                      if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
+                        persistNewRecord(false);
+                      }
+                    }}
                     placeholder="Escribe la sugerencia o comentario ciudadano..."
-                    required
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl p-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] resize-y"
                   />
                 </div>
@@ -1191,35 +1169,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <td className="py-4 px-4 font-mono font-bold text-center text-[#2E7D32]">
                             {s.id}
                           </td>
-                          <td className="py-4 px-4 font-bold text-[#1F2E24] whitespace-nowrap">
-                            {s.nombre}
-                          </td>
-                          <td className="py-4 px-4 text-[#4A5A4E] text-xs sm:text-sm">
-                            <a href={`mailto:${s.correo}`} className="underline hover:text-[#2E7D32]">
-                              {s.correo}
-                            </a>
-                          </td>
-                          <td className="py-4 px-4 text-xs sm:text-sm font-mono whitespace-nowrap">
-                            {s.telefono ? (
-                              <span className="text-[#1F2E24] font-semibold">{s.telefono}</span>
+                          <td className="py-4 px-4 font-bold text-[#1F2E24] max-w-[180px] break-words [overflow-wrap:anywhere]">
+                            {s.nombre && s.nombre.trim() ? (
+                              <span title={s.nombre}>{s.nombre}</span>
                             ) : (
-                              <span className="text-slate-400 italic font-sans">No registrado</span>
+                              <span className="text-slate-400 italic font-normal text-xs">Vacío</span>
                             )}
                           </td>
-                          <td className="py-4 px-4 text-xs sm:text-sm">
-                            {s.profesion ? (
-                              <span className="inline-block bg-emerald-50 text-[#174D32] font-semibold px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                          <td className="py-4 px-4 text-[#4A5A4E] text-xs sm:text-sm max-w-[190px] break-words [overflow-wrap:anywhere]">
+                            {s.correo && s.correo.trim() ? (
+                              /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.correo.trim()) ? (
+                                <a href={`mailto:${s.correo.trim()}`} className="underline hover:text-[#2E7D32]">
+                                  {s.correo}
+                                </a>
+                              ) : (
+                                <span className="text-[#4A5A4E]" title={s.correo}>{s.correo}</span>
+                              )
+                            ) : (
+                              <span className="text-slate-400 italic text-xs">Vacío</span>
+                            )}
+                          </td>
+                          <td className="py-4 px-4 text-xs sm:text-sm font-mono max-w-[170px] break-words [overflow-wrap:anywhere]">
+                            {s.telefono && s.telefono.trim() ? (
+                              <span className="text-[#1F2E24] font-semibold" title={s.telefono}>{s.telefono}</span>
+                            ) : (
+                              <span className="text-slate-400 italic font-sans text-xs">No registrado</span>
+                            )}
+                          </td>
+                          <td className="py-4 px-4 text-xs sm:text-sm max-w-[170px] break-words [overflow-wrap:anywhere]">
+                            {s.profesion && s.profesion.trim() ? (
+                              <span className="inline-block max-w-full break-words [overflow-wrap:anywhere] bg-emerald-50 text-[#174D32] font-semibold px-2.5 py-0.5 rounded-lg border border-emerald-200">
                                 {s.profesion}
                               </span>
                             ) : (
-                              <span className="text-slate-400 italic">No registrado</span>
+                              <span className="text-slate-400 italic text-xs">No registrado</span>
                             )}
                           </td>
-                          <td className="py-4 px-4 text-[#1F2E24] max-w-xs truncate text-sm" title={s.mensaje}>
-                            {s.mensaje}
+                          <td className="py-4 px-4 text-[#1F2E24] max-w-[220px] truncate text-sm" title={s.mensaje}>
+                            {s.mensaje && s.mensaje.trim() ? (
+                              s.mensaje
+                            ) : (
+                              <span className="text-slate-400 italic text-xs">Vacío</span>
+                            )}
                           </td>
                           <td className="py-4 px-4 text-xs font-mono text-[#4A5A4E] whitespace-nowrap">
-                            {s.fecha}
+                            {s.fecha || '—'}
                           </td>
                           <td className="py-4 px-4 text-center">
                             <div className="inline-flex items-center gap-2">
@@ -1553,10 +1547,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            <div className="space-y-4 text-xs sm:text-sm">
+            <div className="space-y-4 text-xs sm:text-sm max-h-[65vh] overflow-y-auto pr-1">
               <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB]">
                 <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Remitente</p>
-                <p className="font-bold text-[#1F2E24] text-base mt-0.5">{viewingSugerencia.nombre}</p>
+                <p className="font-bold text-[#1F2E24] text-base mt-0.5 break-words [overflow-wrap:anywhere]">
+                  {viewingSugerencia.nombre && viewingSugerencia.nombre.trim()
+                    ? viewingSugerencia.nombre
+                    : <span className="text-slate-400 italic font-normal text-sm">Vacío</span>}
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1564,9 +1562,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Mail className="w-4 h-4 text-[#2E7D32] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Correo Electrónico</p>
-                    <a href={`mailto:${viewingSugerencia.correo}`} className="font-bold text-[#1F2E24] hover:underline truncate block">
-                      {viewingSugerencia.correo}
-                    </a>
+                    {viewingSugerencia.correo && viewingSugerencia.correo.trim() ? (
+                      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(viewingSugerencia.correo.trim()) ? (
+                        <a href={`mailto:${viewingSugerencia.correo.trim()}`} className="font-bold text-[#1F2E24] hover:underline break-words [overflow-wrap:anywhere] block">
+                          {viewingSugerencia.correo}
+                        </a>
+                      ) : (
+                        <p className="font-bold text-[#1F2E24] break-words [overflow-wrap:anywhere]">{viewingSugerencia.correo}</p>
+                      )
+                    ) : (
+                      <span className="text-slate-400 italic">Vacío</span>
+                    )}
                   </div>
                 </div>
 
@@ -1574,10 +1580,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Phone className="w-4 h-4 text-[#2E7D32] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Teléfono</p>
-                    {viewingSugerencia.telefono ? (
-                      <a href={`tel:${viewingSugerencia.telefono}`} className="font-mono font-bold text-[#1F2E24] hover:underline">
+                    {viewingSugerencia.telefono && viewingSugerencia.telefono.trim() ? (
+                      <p className="font-mono font-bold text-[#1F2E24] break-words [overflow-wrap:anywhere]">
                         {viewingSugerencia.telefono}
-                      </a>
+                      </p>
                     ) : (
                       <span className="text-slate-400 italic">No registrado</span>
                     )}
@@ -1588,8 +1594,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Briefcase className="w-4 h-4 text-[#2E7D32] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Profesión</p>
-                    {viewingSugerencia.profesion ? (
-                      <p className="font-bold text-[#1F2E24]">{viewingSugerencia.profesion}</p>
+                    {viewingSugerencia.profesion && viewingSugerencia.profesion.trim() ? (
+                      <p className="font-bold text-[#1F2E24] break-words [overflow-wrap:anywhere]">{viewingSugerencia.profesion}</p>
                     ) : (
                       <span className="text-slate-400 italic">No registrado</span>
                     )}
@@ -1600,15 +1606,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <Calendar className="w-4 h-4 text-[#2E7D32] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Fecha de Envío</p>
-                    <p className="font-mono text-[#1F2E24]">{viewingSugerencia.fecha}</p>
+                    <p className="font-mono text-[#1F2E24]">{viewingSugerencia.fecha || '—'}</p>
                   </div>
                 </div>
               </div>
 
               <div className="bg-white p-4 rounded-2xl border border-[#C5DDCB]">
                 <p className="text-[11px] font-bold text-[#4A5A4E] uppercase mb-1.5">Mensaje / Propuesta</p>
-                <p className="text-[#1F2E24] whitespace-pre-wrap leading-relaxed text-sm">
-                  {viewingSugerencia.mensaje}
+                <p className="text-[#1F2E24] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed text-sm">
+                  {viewingSugerencia.mensaje && viewingSugerencia.mensaje.trim()
+                    ? viewingSugerencia.mensaje
+                    : <span className="text-slate-400 italic">Vacío</span>}
                 </p>
               </div>
             </div>
@@ -1661,7 +1669,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   Editar Sugerencia #{editingSugerencia.id}
                 </h3>
                 <span className="text-xs font-semibold text-[#4A5A4E]">
-                  Modifica los datos del registro y guarda los cambios
+                  Modifica cualquier campo libremente; autoguardado activo
                 </span>
               </div>
             </div>
@@ -1672,30 +1680,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleSaveEdit} className="space-y-4">
+            <form onSubmit={handleSaveEdit} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                    Nombre completo <span className="text-rose-500">*</span>
+                    Nombre completo
                   </label>
                   <input
                     type="text"
                     value={editNombre}
                     onChange={(e) => setEditNombre(e.target.value)}
-                    required
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                    Correo electrónico <span className="text-rose-500">*</span>
+                    Correo electrónico
                   </label>
                   <input
-                    type="email"
+                    type="text"
                     value={editCorreo}
                     onChange={(e) => setEditCorreo(e.target.value)}
-                    required
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                   />
                 </div>
@@ -1704,7 +1710,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                    Teléfono <span className="text-rose-500">*</span>
+                    Teléfono
                   </label>
                   <div className="flex gap-1.5">
                     <select
@@ -1714,17 +1720,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       className="w-24 shrink-0 bg-[#F4FBF5] text-[#1F2E24] text-xs font-bold rounded-xl px-2 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] cursor-pointer"
                     >
                       {COUNTRY_CODES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.flag} {c.code} ({c.country})
+                        <option key={c.code || 'none'} value={c.code}>
+                          {c.flag} {c.code ? `${c.code} (${c.country})` : c.country}
                         </option>
                       ))}
                     </select>
                     <input
-                      type="tel"
+                      type="text"
                       value={editTelefonoLocal}
                       onChange={(e) => setEditTelefonoLocal(e.target.value)}
-                      placeholder="300 412 8890"
-                      required
+                      placeholder="300 412 8890 o texto libre"
                       className="w-full min-w-0 bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                     />
                   </div>
@@ -1732,14 +1737,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                    Profesión <span className="text-rose-500">*</span>
+                    Profesión
                   </label>
                   <input
                     type="text"
                     value={editProfesion}
                     onChange={(e) => setEditProfesion(e.target.value)}
                     placeholder="Ej. Ingeniera Ambiental"
-                    required
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                   />
                 </div>
@@ -1747,13 +1751,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                  Mensaje o propuesta <span className="text-rose-500">*</span>
+                  Mensaje o propuesta
                 </label>
                 <textarea
                   rows={4}
                   value={editMensaje}
                   onChange={(e) => setEditMensaje(e.target.value)}
-                  required
                   className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl p-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] resize-y"
                 />
               </div>

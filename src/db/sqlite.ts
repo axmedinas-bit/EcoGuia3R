@@ -1,5 +1,4 @@
 import { Sugerencia, Administrador } from '../types';
-import { isValidPhoneNumber } from '../utils/phone';
 
 const STORAGE_KEY = 'ecoguia_sqlite_storage_v3';
 
@@ -20,11 +19,11 @@ interface DatabaseState {
 
 export interface SugerenciaPayload {
   id?: number | null;
-  nombre: string;
-  correo: string;
-  telefono: string;
-  profesion: string;
-  mensaje: string;
+  nombre?: string | null;
+  correo?: string | null;
+  telefono?: string | null;
+  profesion?: string | null;
+  mensaje?: string | null;
 }
 
 export interface SaveSugerenciaResult {
@@ -35,7 +34,7 @@ export interface SaveSugerenciaResult {
 }
 
 const DEFAULT_STATE: DatabaseState = {
-  lastSugerenciaId: 3,
+  lastSugerenciaId: 5,
   lastAdminId: 1,
   administradores: [
     {
@@ -57,34 +56,57 @@ const DEFAULT_STATE: DatabaseState = {
     },
     {
       id: 2,
-      nombre: 'Carlos Rojas',
-      correo: 'carlos.rojas@udea.edu.co',
-      telefono: '+57 314 785 2034',
-      profesion: 'Docente Universitario',
-      mensaje: 'Muy completa la guía. Recomiendo agregar afiches descargables para imprimir y colocar en las zonas comunes de los edificios.',
+      nombre: '  Carlos   Rojas ',
+      correo: 'carlos.rojas(at)udea',
+      telefono: 'ext. 402 / no tiene cel',
+      profesion: 'docente  UNIV.',
+      mensaje: 'Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.',
       fecha: '2026-10-07 09:15:22',
     },
     {
       id: 3,
-      nombre: 'Valentina Castro',
+      nombre: 'VaLeNtInA cAsTrO',
       correo: 'valen.castro@gmail.com',
-      telefono: '+57 321 904 5512',
-      profesion: 'Diseñadora Gráfica',
-      mensaje: 'Me gustaría que compartieran talleres sencillos de compostaje casero para aprovechar las cáscaras de frutas.',
+      telefono: '+57 321-ABC-5512 ##',
+      profesion: '  ing. anbiental / recicladora ',
+      mensaje: 'Me gustaría que compartieran talleres sencillos de compostaje casero.',
       fecha: '2026-10-08 11:40:05',
+    },
+    {
+      id: 4,
+      nombre: 'Anonimo 123',
+      correo: '',
+      telefono: '00',
+      profesion: '',
+      mensaje: '   Solo probando registro con campos vacíos y símbolos @#$%   ',
+      fecha: '2026-10-09 16:05:44',
+    },
+    {
+      id: 5,
+      nombre: '',
+      correo: 'sin_nombre@test',
+      telefono: '',
+      profesion: 'ESTUDIANTE / voluntario',
+      mensaje: '',
+      fecha: '2026-10-10 08:20:11',
     },
   ],
 };
 
+function coerceText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value);
+}
+
 function normalizeSugerencia(raw: Partial<Sugerencia>): Sugerencia {
   return {
     id: Number(raw.id) || 0,
-    nombre: typeof raw.nombre === 'string' ? raw.nombre : '',
-    correo: typeof raw.correo === 'string' ? raw.correo : '',
-    telefono: typeof raw.telefono === 'string' ? raw.telefono : '',
-    profesion: typeof raw.profesion === 'string' ? raw.profesion : '',
-    mensaje: typeof raw.mensaje === 'string' ? raw.mensaje : '',
-    fecha: typeof raw.fecha === 'string' ? raw.fecha : '',
+    nombre: coerceText(raw.nombre),
+    correo: coerceText(raw.correo),
+    telefono: coerceText(raw.telefono),
+    profesion: coerceText(raw.profesion),
+    mensaje: coerceText(raw.mensaje),
+    fecha: coerceText(raw.fecha),
   };
 }
 
@@ -121,29 +143,11 @@ function saveDB(db: DatabaseState): boolean {
   }
 }
 
-export function validateSugerenciaInput(input: Omit<SugerenciaPayload, 'id'>): string | null {
-  const nombre = (input.nombre || '').trim();
-  const correo = (input.correo || '').trim();
-  const telefono = (input.telefono || '').trim();
-  const profesion = (input.profesion || '').trim();
-  const mensaje = (input.mensaje || '').trim();
-
-  if (!nombre || !correo || !telefono || !profesion || !mensaje) {
-    return 'Todos los campos (nombre, correo, teléfono, profesión y mensaje) son obligatorios.';
-  }
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
-    return 'Por favor ingresa un correo electrónico válido.';
-  }
-
-  if (!isValidPhoneNumber(telefono)) {
-    return 'Ingresa un número de teléfono válido (entre 7 y 15 dígitos, con indicativo del país).';
-  }
-
-  if (profesion.length < 2) {
-    return 'Por favor indica una profesión válida.';
-  }
-
+/**
+ * Validación relajada para pruebas con datos sucios: acepta texto libre, espacios extra,
+ * símbolos, teléfonos con letras o campos vacíos sin bloquear el guardado.
+ */
+export function validateSugerenciaInput(_input: Omit<SugerenciaPayload, 'id'>): string | null {
   return null;
 }
 
@@ -163,11 +167,11 @@ export const sqliteService = {
   },
 
   createSugerencia(
-    nombre: string,
-    correo: string,
-    telefono: string,
-    profesion: string,
-    mensaje: string
+    nombre?: string | null,
+    correo?: string | null,
+    telefono?: string | null,
+    profesion?: string | null,
+    mensaje?: string | null
   ): Sugerencia {
     const db = getDB();
     const newId = (db.lastSugerenciaId || 0) + 1;
@@ -177,11 +181,11 @@ export const sqliteService = {
 
     const nueva: Sugerencia = {
       id: newId,
-      nombre: nombre.trim(),
-      correo: correo.trim(),
-      telefono: telefono.trim().replace(/\s+/g, ' '),
-      profesion: profesion.trim(),
-      mensaje: mensaje.trim(),
+      nombre: coerceText(nombre),
+      correo: coerceText(correo),
+      telefono: coerceText(telefono),
+      profesion: coerceText(profesion),
+      mensaje: coerceText(mensaje),
       fecha,
     };
 
@@ -193,11 +197,11 @@ export const sqliteService = {
 
   updateSugerencia(
     id: number,
-    nombre: string,
-    correo: string,
-    telefono: string,
-    profesion: string,
-    mensaje: string
+    nombre?: string | null,
+    correo?: string | null,
+    telefono?: string | null,
+    profesion?: string | null,
+    mensaje?: string | null
   ): boolean {
     const db = getDB();
     const idx = db.sugerencias.findIndex(s => s.id === id);
@@ -205,30 +209,25 @@ export const sqliteService = {
 
     db.sugerencias[idx] = {
       ...db.sugerencias[idx],
-      nombre: nombre.trim(),
-      correo: correo.trim(),
-      telefono: telefono.trim().replace(/\s+/g, ' '),
-      profesion: profesion.trim(),
-      mensaje: mensaje.trim(),
+      nombre: coerceText(nombre),
+      correo: coerceText(correo),
+      telefono: coerceText(telefono),
+      profesion: coerceText(profesion),
+      mensaje: coerceText(mensaje),
     };
     return saveDB(db);
   },
 
   /**
-   * Guarda un registro de forma atómica: actualiza si existe un id asignado o crea uno nuevo si id es null/undefined.
-   * Evita duplicados entre autoguardado y guardado manual.
+   * Guarda un registro de forma atómica sin restringir contenido ni formato.
+   * Actualiza si existe un id asignado o crea uno nuevo si id es null/undefined.
    */
   saveSugerencia(payload: SugerenciaPayload): SaveSugerenciaResult {
-    const validationError = validateSugerenciaInput(payload);
-    if (validationError) {
-      return { success: false, error: validationError };
-    }
-
-    const cleanNombre = payload.nombre.trim();
-    const cleanCorreo = payload.correo.trim();
-    const cleanTelefono = payload.telefono.trim().replace(/\s+/g, ' ');
-    const cleanProfesion = payload.profesion.trim();
-    const cleanMensaje = payload.mensaje.trim();
+    const rawNombre = coerceText(payload.nombre);
+    const rawCorreo = coerceText(payload.correo);
+    const rawTelefono = coerceText(payload.telefono);
+    const rawProfesion = coerceText(payload.profesion);
+    const rawMensaje = coerceText(payload.mensaje);
 
     const db = getDB();
 
@@ -237,11 +236,11 @@ export const sqliteService = {
       if (idx !== -1) {
         const updated: Sugerencia = {
           ...db.sugerencias[idx],
-          nombre: cleanNombre,
-          correo: cleanCorreo,
-          telefono: cleanTelefono,
-          profesion: cleanProfesion,
-          mensaje: cleanMensaje,
+          nombre: rawNombre,
+          correo: rawCorreo,
+          telefono: rawTelefono,
+          profesion: rawProfesion,
+          mensaje: rawMensaje,
         };
         db.sugerencias[idx] = updated;
         const ok = saveDB(db);
@@ -259,11 +258,11 @@ export const sqliteService = {
 
     const created: Sugerencia = {
       id: newId,
-      nombre: cleanNombre,
-      correo: cleanCorreo,
-      telefono: cleanTelefono,
-      profesion: cleanProfesion,
-      mensaje: cleanMensaje,
+      nombre: rawNombre,
+      correo: rawCorreo,
+      telefono: rawTelefono,
+      profesion: rawProfesion,
+      mensaje: rawMensaje,
       fecha,
     };
 
@@ -391,11 +390,11 @@ export const sqliteService = {
 
     dump += `CREATE TABLE IF NOT EXISTS sugerencias (\n`;
     dump += `    id INTEGER PRIMARY KEY AUTOINCREMENT,\n`;
-    dump += `    nombre TEXT NOT NULL,\n`;
-    dump += `    correo TEXT NOT NULL,\n`;
-    dump += `    telefono TEXT NOT NULL DEFAULT '',\n`;
-    dump += `    profesion TEXT NOT NULL DEFAULT '',\n`;
-    dump += `    mensaje TEXT NOT NULL,\n`;
+    dump += `    nombre TEXT DEFAULT '',\n`;
+    dump += `    correo TEXT DEFAULT '',\n`;
+    dump += `    telefono TEXT DEFAULT '',\n`;
+    dump += `    profesion TEXT DEFAULT '',\n`;
+    dump += `    mensaje TEXT DEFAULT '',\n`;
     dump += `    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n`;
     dump += `);\n\n`;
 
@@ -407,14 +406,18 @@ export const sqliteService = {
 
     dump += `-- Registros en administradores\n`;
     for (const a of db.administradores) {
-      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${a.id}, '${a.usuario.replace(/'/g, "''")}', '${a.contraseña_hash}');\n`;
+      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${a.id}, '${coerceText(a.usuario).replace(/'/g, "''")}', '${coerceText(a.contraseña_hash).replace(/'/g, "''")}');\n`;
     }
 
     dump += `\n-- Registros en sugerencias\n`;
     for (const s of db.sugerencias) {
-      const tel = (s.telefono || '').replace(/'/g, "''");
-      const prof = (s.profesion || '').replace(/'/g, "''");
-      dump += `INSERT INTO sugerencias (id, nombre, correo, telefono, profesion, mensaje, fecha) VALUES (${s.id}, '${s.nombre.replace(/'/g, "''")}', '${s.correo.replace(/'/g, "''")}', '${tel}', '${prof}', '${s.mensaje.replace(/'/g, "''")}', '${s.fecha}');\n`;
+      const nom = coerceText(s.nombre).replace(/'/g, "''");
+      const cor = coerceText(s.correo).replace(/'/g, "''");
+      const tel = coerceText(s.telefono).replace(/'/g, "''");
+      const prof = coerceText(s.profesion).replace(/'/g, "''");
+      const msg = coerceText(s.mensaje).replace(/'/g, "''");
+      const fec = coerceText(s.fecha).replace(/'/g, "''");
+      dump += `INSERT INTO sugerencias (id, nombre, correo, telefono, profesion, mensaje, fecha) VALUES (${s.id}, '${nom}', '${cor}', '${tel}', '${prof}', '${msg}', '${fec}');\n`;
     }
 
     return dump;

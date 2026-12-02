@@ -27,12 +27,12 @@
         {% for s in sugerencias %}
           <tr>
             <td>{{ s[0] }}</td>
-            <td>{{ s[1] }}</td>
-            <td>{{ s[2] }}</td>
-            <td>{{ s[3] or 'No registrado' }}</td>
-            <td>{{ s[4] or 'No registrado' }}</td>
-            <td>{{ s[5] }}</td>
-            <td>{{ s[6] }}</td>
+            <td style="max-width: 180px; overflow-wrap: anywhere; word-break: break-word;">{{ s[1] if s[1] and s[1].strip() else 'Vacío' }}</td>
+            <td style="max-width: 200px; overflow-wrap: anywhere; word-break: break-word;">{{ s[2] if s[2] and s[2].strip() else 'Vacío' }}</td>
+            <td style="max-width: 180px; overflow-wrap: anywhere; word-break: break-word;">{{ s[3] if s[3] and s[3].strip() else 'No registrado' }}</td>
+            <td style="max-width: 180px; overflow-wrap: anywhere; word-break: break-word;">{{ s[4] if s[4] and s[4].strip() else 'No registrado' }}</td>
+            <td style="max-width: 260px; overflow-wrap: anywhere; word-break: break-word;">{{ s[5] if s[5] and s[5].strip() else 'Vacío' }}</td>
+            <td>{{ s[6] or '—' }}</td>
           </tr>
         {% endfor %}
       </tbody>

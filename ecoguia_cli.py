@@ -75,20 +75,29 @@ def comando_listar():
         return
 
     for fila in filas:
+        nom = fila[1] or "Vacío"
+        cor = fila[2] or "Vacío"
         tel = fila[3] or "No registrado"
         prof = fila[4] or "No registrado"
+        men = fila[5] or "Vacío"
         print(f"ID #{fila[0]} | Fecha: {fila[6]}")
-        print(f"👤 De: {fila[1]} <{fila[2]}> | 📞 {tel} | 💼 {prof}")
-        print(f"💬 Mensaje: {fila[5]}")
+        print(f"👤 De: {nom} <{cor}> | 📞 {tel} | 💼 {prof}")
+        print(f"💬 Mensaje: {men}")
         print("─" * 65)
 
 
-def comando_agregar(nombre: str, correo: str, mensaje: str, telefono: str = "", profesion: str = ""):
+def comando_agregar(nombre: str = "", correo: str = "", mensaje: str = "", telefono: str = "", profesion: str = ""):
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
-        (nombre, correo, telefono, profesion, mensaje)
+        (
+            "" if nombre is None else str(nombre),
+            "" if correo is None else str(correo),
+            "" if telefono is None else str(telefono),
+            "" if profesion is None else str(profesion),
+            "" if mensaje is None else str(mensaje),
+        )
     )
     conn.commit()
     nuevo_id = cur.lastrowid
@@ -138,15 +147,12 @@ def menu_interactivo():
         elif opcion == "2":
             comando_listar()
         elif opcion == "3":
-            nom = input("Tu nombre: ").strip()
-            cor = input("Tu correo: ").strip()
-            tel = input("Tu teléfono (con indicativo, ej. +57 300 412 8890): ").strip()
-            prof = input("Tu profesión: ").strip()
-            men = input("Tu sugerencia: ").strip()
-            if nom and cor and tel and prof and men:
-                comando_agregar(nom, cor, men, tel, prof)
-            else:
-                print("⚠️ Todos los campos son requeridos.")
+            nom = input("Tu nombre (opcional / libre): ")
+            cor = input("Tu correo (opcional / libre): ")
+            tel = input("Tu teléfono (texto libre o indicativo, ej. +57 300 412 8890): ")
+            prof = input("Tu profesión (opcional / libre): ")
+            men = input("Tu sugerencia (opcional / libre): ")
+            comando_agregar(nom, cor, men, tel, prof)
         elif opcion == "4":
             try:
                 kg = float(input("Cantidad en kilogramos (kg): ").strip())

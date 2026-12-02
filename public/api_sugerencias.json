@@ -1,26 +1,44 @@
 {
   "estado": "activo",
   "ruta_db": "/app/applet/instance/app.db",
-  "total_sugerencias": 3,
+  "total_sugerencias": 5,
   "total_administradores": 1,
   "ultimas_sugerencias": [
     {
+      "id": 5,
+      "nombre": "",
+      "correo": "sin_nombre@test",
+      "telefono": "",
+      "profesion": "ESTUDIANTE / voluntario",
+      "mensaje": "",
+      "fecha": "2026-12-02 02:30:41"
+    },
+    {
+      "id": 4,
+      "nombre": "Anonimo 123",
+      "correo": "",
+      "telefono": "00",
+      "profesion": "",
+      "mensaje": "   Solo probando registro con campos vacíos y símbolos @#$%   ",
+      "fecha": "2026-12-02 02:30:41"
+    },
+    {
       "id": 3,
-      "nombre": "Valentina Castro",
+      "nombre": "VaLeNtInA cAsTrO",
       "correo": "valen.castro@gmail.com",
-      "telefono": "+57 321 904 5512",
-      "profesion": "Diseñadora Gráfica",
-      "mensaje": "Talleres comunitarios de compostaje para aprovechar la caneca verde.",
-      "fecha": "2026-10-09 00:59:10"
+      "telefono": "+57 321-ABC-5512 ##",
+      "profesion": "  ing. anbiental / recicladora ",
+      "mensaje": "Me gustaría que compartieran talleres sencillos de compostaje casero.",
+      "fecha": "2026-12-02 02:30:41"
     },
     {
       "id": 2,
-      "nombre": "Carlos Rojas",
-      "correo": "carlos.rojas@udea.edu.co",
-      "telefono": "+57 314 785 2034",
-      "profesion": "Docente Universitario",
-      "mensaje": "Agregar infografías descargables para las zonas comunes de conjuntos residenciales.",
-      "fecha": "2026-10-09 00:59:10"
+      "nombre": "  Carlos   Rojas ",
+      "correo": "carlos.rojas(at)udea",
+      "telefono": "ext. 402 / no tiene cel",
+      "profesion": "docente  UNIV.",
+      "mensaje": "Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.",
+      "fecha": "2026-12-02 02:30:41"
     },
     {
       "id": 1,
@@ -28,9 +46,9 @@
       "correo": "maria.gomez@eco.co",
       "telefono": "+57 300 412 8890",
       "profesion": "Ingeniera Ambiental",
-      "mensaje": "Instalar puntos limpios de pilas y bombillos posconsumo en los parques.",
-      "fecha": "2026-10-09 00:59:10"
+      "mensaje": "Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.",
+      "fecha": "2026-12-02 02:30:41"
     }
   ],
-  "fecha_consulta": "2026-12-02T01:59:18.881828"
+  "fecha_consulta": "2026-12-02T02:30:43.262929"
 }

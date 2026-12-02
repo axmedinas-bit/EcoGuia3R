@@ -1,4 +1,3 @@
-import re
 from flask import render_template, request, redirect, url_for, flash, session, jsonify
 from werkzeug.security import check_password_hash
 from app.db import get_connection
@@ -10,11 +9,18 @@ from app.recycling_logic import (
 )
 
 
-def _validar_telefono(telefono: str) -> bool:
-    if not telefono or not re.match(r"^[+\d\s()-]+$", telefono):
-        return False
-    digitos = re.sub(r"\D", "", telefono)
-    return 7 <= len(digitos) <= 15
+def _coerce_text(valor) -> str:
+    if valor is None:
+        return ""
+    return str(valor)
+
+
+def _combinar_telefono(pais_codigo, telefono_raw) -> str:
+    codigo = _coerce_text(pais_codigo).strip()
+    tel = _coerce_text(telefono_raw)
+    if not tel or not codigo or tel.lstrip().startswith("+"):
+        return tel
+    return f"{codigo} {tel}"
 
 
 def register_routes(app):
@@ -25,25 +31,13 @@ def register_routes(app):
     # ================= RUTAS WEB FORMULARIOS =================
     @app.route("/sugerencias", methods=["POST"])
     def create_suggestion():
-        nombre = request.form.get("nombre", "").strip()
-        correo = request.form.get("correo", "").strip()
-        pais_codigo = request.form.get("pais_codigo", "+57").strip()
-        telefono_raw = request.form.get("telefono", "").strip()
-        telefono = (
-            telefono_raw
-            if telefono_raw.startswith("+") or not telefono_raw
-            else f"{pais_codigo} {telefono_raw}".strip()
-        )
-        profesion = request.form.get("profesion", "").strip()
-        mensaje = request.form.get("mensaje", "").strip()
-
-        if not nombre or not correo or not telefono_raw or not profesion or not mensaje:
-            flash("Todos los campos (nombre, correo, teléfono, profesión y mensaje) son obligatorios.")
-            return redirect(url_for("index"))
-
-        if not _validar_telefono(telefono):
-            flash("Por favor ingresa un número de teléfono válido (7 a 15 dígitos).")
-            return redirect(url_for("index"))
+        nombre = _coerce_text(request.form.get("nombre", ""))
+        correo = _coerce_text(request.form.get("correo", ""))
+        pais_codigo = request.form.get("pais_codigo", "")
+        telefono_raw = request.form.get("telefono", "")
+        telefono = _combinar_telefono(pais_codigo, telefono_raw)
+        profesion = _coerce_text(request.form.get("profesion", ""))
+        mensaje = _coerce_text(request.form.get("mensaje", ""))
 
         conn = get_connection()
         cur = conn.cursor()
@@ -98,7 +92,7 @@ def register_routes(app):
 
         conn = get_connection()
         sugerencias = conn.execute(
-            "SELECT id, nombre, correo, COALESCE(telefono, ''), COALESCE(profesion, ''), mensaje, fecha FROM sugerencias ORDER BY id DESC"
+            "SELECT id, COALESCE(nombre, ''), COALESCE(correo, ''), COALESCE(telefono, ''), COALESCE(profesion, ''), COALESCE(mensaje, ''), fecha FROM sugerencias ORDER BY id DESC"
         ).fetchall()
         conn.close()
 
@@ -117,36 +111,28 @@ def register_routes(app):
     @app.route("/api/sugerencias", methods=["GET", "POST", "PUT"])
     def api_sugerencias():
         if request.method in ("POST", "PUT"):
-            data = request.get_json(silent=True) or request.form
-            nombre = str(data.get("nombre", "")).strip()
-            correo = str(data.get("correo", "")).strip()
-            pais_codigo = str(data.get("pais_codigo", "+57")).strip()
-            telefono_raw = str(data.get("telefono", "")).strip()
-            telefono = (
-                telefono_raw
-                if telefono_raw.startswith("+") or not telefono_raw
-                else f"{pais_codigo} {telefono_raw}".strip()
-            )
-            profesion = str(data.get("profesion", "")).strip()
-            mensaje = str(data.get("mensaje", "")).strip()
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                data = request.form
 
-            if not nombre or not correo or not telefono_raw or not profesion or not mensaje:
-                return jsonify({
-                    "exito": False,
-                    "error": "Campos obligatorios incompletos (nombre, correo, teléfono, profesión y mensaje)."
-                }), 400
-
-            if not _validar_telefono(telefono):
-                return jsonify({
-                    "exito": False,
-                    "error": "Formato de teléfono inválido (debe tener entre 7 y 15 dígitos)."
-                }), 400
+            nombre = _coerce_text(data.get("nombre", ""))
+            correo = _coerce_text(data.get("correo", ""))
+            pais_codigo = data.get("pais_codigo", "")
+            telefono_raw = data.get("telefono", "")
+            telefono = _combinar_telefono(pais_codigo, telefono_raw)
+            profesion = _coerce_text(data.get("profesion", ""))
+            mensaje = _coerce_text(data.get("mensaje", ""))
 
             conn = get_connection()
             cur = conn.cursor()
 
-            if request.method == "PUT" and data.get("id"):
-                reg_id = int(data.get("id"))
+            if request.method == "PUT" and data.get("id") not in (None, ""):
+                try:
+                    reg_id = int(data.get("id"))
+                except (TypeError, ValueError):
+                    conn.close()
+                    return jsonify({"exito": False, "error": "Identificador técnico 'id' inválido."}), 400
+
                 cur.execute(
                     """
                     UPDATE sugerencias

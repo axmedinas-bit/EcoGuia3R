@@ -87,11 +87,11 @@ class TestEcoGuiaLogica(unittest.TestCase):
             cur.execute("""
                 CREATE TABLE sugerencias (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    nombre TEXT NOT NULL,
-                    correo TEXT NOT NULL,
-                    telefono TEXT NOT NULL DEFAULT '',
-                    profesion TEXT NOT NULL DEFAULT '',
-                    mensaje TEXT NOT NULL,
+                    nombre TEXT DEFAULT '',
+                    correo TEXT DEFAULT '',
+                    telefono TEXT DEFAULT '',
+                    profesion TEXT DEFAULT '',
+                    mensaje TEXT DEFAULT '',
                     fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -163,6 +163,67 @@ class TestEcoGuiaLogica(unittest.TestCase):
             if os.path.exists(tmp_schema):
                 os.remove(tmp_schema)
 
+        finally:
+            if os.path.exists(tmp_db_path):
+                os.remove(tmp_db_path)
+
+    def test_datos_sucios_y_atipicos(self):
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+            tmp_db_path = tmp.name
+
+        try:
+            conn = sqlite3.connect(tmp_db_path)
+            cur = conn.cursor()
+            cur.execute("""
+                CREATE TABLE sugerencias (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nombre TEXT DEFAULT '',
+                    correo TEXT DEFAULT '',
+                    telefono TEXT DEFAULT '',
+                    profesion TEXT DEFAULT '',
+                    mensaje TEXT DEFAULT '',
+                    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE administradores (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    usuario TEXT NOT NULL UNIQUE,
+                    contraseña_hash TEXT NOT NULL
+                )
+            """)
+
+            registros_sucios = [
+                ("  Carlos   Rojas ", "correo_sin_arroba", "ext. 402 / ABC-###", "  ing. anbiental ", "Texto con 'comillas' y @#$%"),
+                ("", "", "", "", ""),
+                ("X" * 300, "a@b", "00", "12345", "   espacios dobles   ")
+            ]
+            cur.executemany(
+                "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
+                registros_sucios
+            )
+            conn.commit()
+            conn.close()
+
+            stats = obtener_estadisticas_db(tmp_db_path)
+            self.assertEqual(stats["total_sugerencias"], 3)
+            self.assertEqual(stats["ultimas_sugerencias"][2]["nombre"], "  Carlos   Rojas ")
+            self.assertEqual(stats["ultimas_sugerencias"][1]["nombre"], "")
+
+            tmp_json = tmp_db_path + "_dirty.json"
+            tmp_csv = tmp_db_path + "_dirty.csv"
+            tmp_sql = tmp_db_path + "_dirty.sql"
+            self.assertTrue(exportar_sugerencias_json(tmp_db_path, tmp_json))
+            self.assertTrue(exportar_sugerencias_csv(tmp_db_path, tmp_csv))
+            self.assertTrue(exportar_database_sql(tmp_db_path, tmp_sql))
+
+            with open(tmp_sql, "r", encoding="utf-8") as f:
+                sql_dump = f.read()
+                self.assertIn("ext. 402 / ABC-###", sql_dump)
+
+            for fpath in (tmp_json, tmp_csv, tmp_sql):
+                if os.path.exists(fpath):
+                    os.remove(fpath)
         finally:
             if os.path.exists(tmp_db_path):
                 os.remove(tmp_db_path)

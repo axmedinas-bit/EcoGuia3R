@@ -52,35 +52,34 @@
     Déjanos tu mensaje.
   </p>
 
-  <form method="post" action="{{ url_for('create_suggestion') }}">
+  <form method="post" action="{{ url_for('create_suggestion') }}" novalidate>
 
     <div>
-      <label for="nombre">Nombre *</label><br>
+      <label for="nombre">Nombre</label><br>
       <input
         type="text"
         id="nombre"
         name="nombre"
-        required
       >
     </div>
 
     <br>
 
     <div>
-      <label for="correo">Correo electrónico *</label><br>
+      <label for="correo">Correo electrónico</label><br>
       <input
-        type="email"
+        type="text"
         id="correo"
         name="correo"
-        required
       >
     </div>
 
     <br>
 
     <div>
-      <label for="telefono">Teléfono *</label><br>
-      <select id="pais_codigo" name="pais_codigo" required>
+      <label for="telefono">Teléfono</label><br>
+      <select id="pais_codigo" name="pais_codigo">
+        <option value="">🌐 Sin indicativo / Libre</option>
         <option value="+57" selected>🇨🇴 +57 (Colombia)</option>
         <option value="+52">🇲🇽 +52 (México)</option>
         <option value="+34">🇪🇸 +34 (España)</option>
@@ -92,36 +91,33 @@
         <option value="+1">🇺🇸 +1 (EE. UU. / Canadá)</option>
       </select>
       <input
-        type="tel"
+        type="text"
         id="telefono"
         name="telefono"
-        placeholder="300 412 8890"
-        required
+        placeholder="300 412 8890 o texto libre"
       >
     </div>
 
     <br>
 
     <div>
-      <label for="profesion">Profesión *</label><br>
+      <label for="profesion">Profesión</label><br>
       <input
         type="text"
         id="profesion"
         name="profesion"
         placeholder="Ej. Ingeniera Ambiental"
-        required
       >
     </div>
 
     <br>
 
     <div>
-      <label for="mensaje">Mensaje *</label><br>
+      <label for="mensaje">Mensaje</label><br>
       <textarea
         id="mensaje"
         name="mensaje"
         rows="5"
-        required
       ></textarea>
     </div>
 

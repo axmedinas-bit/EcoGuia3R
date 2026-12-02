@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Send, CheckCircle2, AlertCircle, MessageSquare, HeartHandshake } from 'lucide-react';
-import { sqliteService, validateSugerenciaInput } from '../db/sqlite';
+import { sqliteService } from '../db/sqlite';
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, formatPhoneWithCountryCode } from '../utils/phone';
 
 interface SuggestionsFormProps {
@@ -26,26 +26,13 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
     e.preventDefault();
 
     const telefonoCompleto = formatPhoneWithCountryCode(paisCodigo, telefonoLocal);
-    const validationError = validateSugerenciaInput({
-      nombre,
-      correo,
-      telefono: telefonoCompleto,
-      profesion,
-      mensaje,
-    });
-
-    if (validationError) {
-      setStatus('error');
-      setStatusMessage(validationError);
-      return;
-    }
 
     setIsSubmitting(true);
 
     try {
       sqliteService.createSugerencia(nombre, correo, telefonoCompleto, profesion, mensaje);
       setStatus('success');
-      setStatusMessage('¡Muchas gracias! Tu sugerencia ha sido enviada correctamente al equipo de EcoGuía.');
+      setStatusMessage('¡Muchas gracias! Tu registro fue guardado en el Buzón Ciudadano.');
       setNombre('');
       setCorreo('');
       setPaisCodigo(DEFAULT_COUNTRY_CODE);
@@ -110,14 +97,14 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
             </div>
           )}
 
-          {/* The Form with larger fonts and deeper shadows */}
-          <form onSubmit={handleSubmit} className="space-y-6">
+          {/* The Form with relaxed validation (noValidate, text inputs) */}
+          <form onSubmit={handleSubmit} noValidate className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               
               {/* Nombre */}
               <div>
                 <label htmlFor="nombre" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
-                  Nombre completo <span className="text-rose-500">*</span>
+                  Nombre completo
                 </label>
                 <input
                   type="text"
@@ -126,7 +113,6 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
                   value={nombre}
                   onChange={(e) => setNombre(e.target.value)}
                   placeholder="Ej. Sofía Morales"
-                  required
                   className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
                 />
               </div>
@@ -134,16 +120,15 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
               {/* Correo */}
               <div>
                 <label htmlFor="correo" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
-                  Correo electrónico <span className="text-rose-500">*</span>
+                  Correo electrónico
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   id="correo"
                   name="correo"
                   value={correo}
                   onChange={(e) => setCorreo(e.target.value)}
                   placeholder="sofia@ejemplo.com"
-                  required
                   className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
                 />
               </div>
@@ -151,7 +136,7 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
               {/* Teléfono con indicativo de país */}
               <div>
                 <label htmlFor="telefono" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
-                  Teléfono <span className="text-rose-500">*</span>
+                  Teléfono
                 </label>
                 <div className="flex gap-2">
                   <select
@@ -162,19 +147,18 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
                     className="w-36 shrink-0 bg-white text-[#1F2E24] text-sm font-bold rounded-2xl px-3 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all cursor-pointer"
                   >
                     {COUNTRY_CODES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.flag} {c.code} ({c.country})
+                      <option key={c.code || 'none'} value={c.code}>
+                        {c.flag} {c.code ? `${c.code} (${c.country})` : c.country}
                       </option>
                     ))}
                   </select>
                   <input
-                    type="tel"
+                    type="text"
                     id="telefono"
                     name="telefono"
                     value={telefonoLocal}
                     onChange={(e) => setTelefonoLocal(e.target.value)}
-                    placeholder="300 412 8890"
-                    required
+                    placeholder="300 412 8890 o texto libre"
                     className="w-full min-w-0 bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
                   />
                 </div>
@@ -183,7 +167,7 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
               {/* Profesión */}
               <div>
                 <label htmlFor="profesion" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
-                  Profesión <span className="text-rose-500">*</span>
+                  Profesión
                 </label>
                 <input
                   type="text"
@@ -192,7 +176,6 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
                   value={profesion}
                   onChange={(e) => setProfesion(e.target.value)}
                   placeholder="Ej. Ingeniera Ambiental, Docente..."
-                  required
                   className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
                 />
               </div>
@@ -202,7 +185,7 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
             {/* Mensaje */}
             <div>
               <label htmlFor="mensaje" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
-                Mensaje o propuesta ambiental <span className="text-rose-500">*</span>
+                Mensaje o propuesta ambiental
               </label>
               <textarea
                 id="mensaje"
@@ -210,8 +193,7 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
                 rows={5}
                 value={mensaje}
                 onChange={(e) => setMensaje(e.target.value)}
-                placeholder="Escribe tu recomendación para mejorar los puntos limpios, ideas para reciclar o dudas sobre separación de residuos..."
-                required
+                placeholder="Escribe tu recomendación para mejorar los puntos limpios, ideas para reciclar o cualquier texto..."
                 className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl p-4 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all resize-y leading-relaxed"
               ></textarea>
             </div>
