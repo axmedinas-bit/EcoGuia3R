@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Send, CheckCircle2, AlertCircle, MessageSquare, HeartHandshake } from 'lucide-react';
-import { sqliteService } from '../db/sqlite';
+import { sqliteService, validateSugerenciaInput } from '../db/sqlite';
+import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, formatPhoneWithCountryCode } from '../utils/phone';
 
 interface SuggestionsFormProps {
   onSuggestionAdded: () => void;
@@ -13,6 +14,9 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
 }) => {
   const [nombre, setNombre] = useState('');
   const [correo, setCorreo] = useState('');
+  const [paisCodigo, setPaisCodigo] = useState(DEFAULT_COUNTRY_CODE);
+  const [telefonoLocal, setTelefonoLocal] = useState('');
+  const [profesion, setProfesion] = useState('');
   const [mensaje, setMensaje] = useState('');
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState('');
@@ -21,26 +25,32 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!nombre.trim() || !correo.trim() || !mensaje.trim()) {
-      setStatus('error');
-      setStatusMessage('Todos los campos son obligatorios.');
-      return;
-    }
+    const telefonoCompleto = formatPhoneWithCountryCode(paisCodigo, telefonoLocal);
+    const validationError = validateSugerenciaInput({
+      nombre,
+      correo,
+      telefono: telefonoCompleto,
+      profesion,
+      mensaje,
+    });
 
-    if (!correo.includes('@') || !correo.includes('.')) {
+    if (validationError) {
       setStatus('error');
-      setStatusMessage('Por favor ingresa un correo electrónico válido.');
+      setStatusMessage(validationError);
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      sqliteService.createSugerencia(nombre, correo, mensaje);
+      sqliteService.createSugerencia(nombre, correo, telefonoCompleto, profesion, mensaje);
       setStatus('success');
       setStatusMessage('¡Muchas gracias! Tu sugerencia ha sido enviada correctamente al equipo de EcoGuía.');
       setNombre('');
       setCorreo('');
+      setPaisCodigo(DEFAULT_COUNTRY_CODE);
+      setTelefonoLocal('');
+      setProfesion('');
       setMensaje('');
       onSuggestionAdded();
     } catch {
@@ -133,6 +143,55 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
                   value={correo}
                   onChange={(e) => setCorreo(e.target.value)}
                   placeholder="sofia@ejemplo.com"
+                  required
+                  className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
+                />
+              </div>
+
+              {/* Teléfono con indicativo de país */}
+              <div>
+                <label htmlFor="telefono" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
+                  Teléfono <span className="text-rose-500">*</span>
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    id="pais_codigo"
+                    aria-label="Indicativo del país"
+                    value={paisCodigo}
+                    onChange={(e) => setPaisCodigo(e.target.value)}
+                    className="w-36 shrink-0 bg-white text-[#1F2E24] text-sm font-bold rounded-2xl px-3 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all cursor-pointer"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.code} ({c.country})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    id="telefono"
+                    name="telefono"
+                    value={telefonoLocal}
+                    onChange={(e) => setTelefonoLocal(e.target.value)}
+                    placeholder="300 412 8890"
+                    required
+                    className="w-full min-w-0 bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Profesión */}
+              <div>
+                <label htmlFor="profesion" className="block text-sm font-extrabold text-[#1F2E24] uppercase tracking-wider mb-2">
+                  Profesión <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="profesion"
+                  name="profesion"
+                  value={profesion}
+                  onChange={(e) => setProfesion(e.target.value)}
+                  placeholder="Ej. Ingeniera Ambiental, Docente..."
                   required
                   className="w-full bg-white text-[#1F2E24] placeholder-[#4A5A4E]/60 text-base rounded-2xl px-4 py-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] shadow-sm transition-all"
                 />

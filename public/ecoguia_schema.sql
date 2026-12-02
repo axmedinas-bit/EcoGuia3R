@@ -1,6 +1,6 @@
 -- ==========================================================
 -- EcoGuía3R · Esquema DDL de Tablas e Índices (SQLite)
--- Generado: 2026-10-10 00:41:44
+-- Generado: 2026-12-02 01:59:17
 -- ==========================================================
 
 CREATE TABLE administradores (
@@ -17,5 +17,5 @@ CREATE TABLE sugerencias (
             correo TEXT NOT NULL,
             mensaje TEXT NOT NULL,
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
+        , telefono TEXT NOT NULL DEFAULT '', profesion TEXT NOT NULL DEFAULT '');
 

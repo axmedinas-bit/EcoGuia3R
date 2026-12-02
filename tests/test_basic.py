@@ -89,6 +89,8 @@ class TestEcoGuiaLogica(unittest.TestCase):
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     nombre TEXT NOT NULL,
                     correo TEXT NOT NULL,
+                    telefono TEXT NOT NULL DEFAULT '',
+                    profesion TEXT NOT NULL DEFAULT '',
                     mensaje TEXT NOT NULL,
                     fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
@@ -101,10 +103,10 @@ class TestEcoGuiaLogica(unittest.TestCase):
                 )
             """)
 
-            # Insertar registro de prueba
+            # Insertar registro de prueba con teléfono y profesión
             cur.execute(
-                "INSERT INTO sugerencias (nombre, correo, mensaje) VALUES (?, ?, ?)",
-                ("Eco Test", "test@ecoguia.org", "Prueba de persistencia SQLite")
+                "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
+                ("Eco Test", "test@ecoguia.org", "+57 300 412 8890", "Ingeniera Ambiental", "Prueba de persistencia SQLite")
             )
             conn.commit()
             conn.close()
@@ -113,6 +115,8 @@ class TestEcoGuiaLogica(unittest.TestCase):
             stats = obtener_estadisticas_db(tmp_db_path)
             self.assertEqual(stats["total_sugerencias"], 1)
             self.assertEqual(stats["ultimas_sugerencias"][0]["nombre"], "Eco Test")
+            self.assertEqual(stats["ultimas_sugerencias"][0]["telefono"], "+57 300 412 8890")
+            self.assertEqual(stats["ultimas_sugerencias"][0]["profesion"], "Ingeniera Ambiental")
 
             # Probar exportación JSON
             tmp_json = tmp_db_path + ".json"
@@ -121,10 +125,15 @@ class TestEcoGuiaLogica(unittest.TestCase):
             if os.path.exists(tmp_json):
                 os.remove(tmp_json)
 
-            # Probar exportación CSV
+            # Probar exportación CSV con nuevas columnas
             tmp_csv = tmp_db_path + ".csv"
             exportar_sugerencias_csv(tmp_db_path, tmp_csv)
             self.assertTrue(os.path.exists(tmp_csv))
+            with open(tmp_csv, "r", encoding="utf-8") as f:
+                csv_content = f.read()
+                self.assertIn("Teléfono", csv_content)
+                self.assertIn("Profesión", csv_content)
+                self.assertIn("+57 300 412 8890", csv_content)
             if os.path.exists(tmp_csv):
                 os.remove(tmp_csv)
 
@@ -138,6 +147,7 @@ class TestEcoGuiaLogica(unittest.TestCase):
                 self.assertIn("CREATE TABLE", sql_content)
                 self.assertIn("INSERT INTO", sql_content)
                 self.assertIn("sugerencias", sql_content)
+                self.assertIn("Ingeniera Ambiental", sql_content)
             if os.path.exists(tmp_sql):
                 os.remove(tmp_sql)
 
@@ -153,6 +163,44 @@ class TestEcoGuiaLogica(unittest.TestCase):
             if os.path.exists(tmp_schema):
                 os.remove(tmp_schema)
 
+        finally:
+            if os.path.exists(tmp_db_path):
+                os.remove(tmp_db_path)
+
+    def test_retrocompatibilidad_esquema_antiguo(self):
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+            tmp_db_path = tmp.name
+
+        try:
+            conn = sqlite3.connect(tmp_db_path)
+            cur = conn.cursor()
+            cur.execute("""
+                CREATE TABLE sugerencias (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nombre TEXT NOT NULL,
+                    correo TEXT NOT NULL,
+                    mensaje TEXT NOT NULL,
+                    fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE administradores (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    usuario TEXT NOT NULL UNIQUE,
+                    contraseña_hash TEXT NOT NULL
+                )
+            """)
+            cur.execute(
+                "INSERT INTO sugerencias (nombre, correo, mensaje) VALUES (?, ?, ?)",
+                ("Registro Antiguo", "antiguo@eco.co", "Sin teléfono ni profesión")
+            )
+            conn.commit()
+            conn.close()
+
+            stats = obtener_estadisticas_db(tmp_db_path)
+            self.assertEqual(stats["total_sugerencias"], 1)
+            self.assertEqual(stats["ultimas_sugerencias"][0]["telefono"], "")
+            self.assertEqual(stats["ultimas_sugerencias"][0]["profesion"], "")
         finally:
             if os.path.exists(tmp_db_path):
                 os.remove(tmp_db_path)

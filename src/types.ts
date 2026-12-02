@@ -2,6 +2,8 @@ export interface Sugerencia {
   id: number;
   nombre: string;
   correo: string;
+  telefono: string;
+  profesion: string;
   mensaje: string;
   fecha: string;
 }

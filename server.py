@@ -11,6 +11,7 @@ Uso:
 
 import sys
 import os
+import re
 import json
 import sqlite3
 import argparse
@@ -33,8 +34,15 @@ DEFAULT_HOST = "0.0.0.0"
 DB_PATH = Path("instance/app.db")
 
 
+def _validar_telefono(telefono: str) -> bool:
+    if not telefono or not re.match(r"^[+\d\s()-]+$", telefono):
+        return False
+    digitos = re.sub(r"\D", "", telefono)
+    return 7 <= len(digitos) <= 15
+
+
 def asegurar_base_de_datos():
-    """Garantiza la existencia de la base de datos SQLite con datos iniciales."""
+    """Garantiza la existencia de la base de datos SQLite con datos iniciales y migración retrocompatible."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     cur = conn.cursor()
@@ -44,10 +52,20 @@ def asegurar_base_de_datos():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nombre TEXT NOT NULL,
             correo TEXT NOT NULL,
+            telefono TEXT NOT NULL DEFAULT '',
+            profesion TEXT NOT NULL DEFAULT '',
             mensaje TEXT NOT NULL,
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    # Migración segura si la tabla existía sin telefono/profesion
+    cur.execute("PRAGMA table_info(sugerencias)")
+    columnas = {row[1] for row in cur.fetchall()}
+    if "telefono" not in columnas:
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT NOT NULL DEFAULT ''")
+    if "profesion" not in columnas:
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT NOT NULL DEFAULT ''")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS administradores (
@@ -63,17 +81,18 @@ def asegurar_base_de_datos():
         # admin por defecto con hash sha256 compatible
         cur.execute(
             "INSERT INTO administradores (usuario, contraseña_hash) VALUES (?, ?)",
-            ("admin", "scrypt:32768:8:1$defaultadminhash$example")
+            ("admin", "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9")
         )
 
     # Verificar si hay sugerencias iniciales
     cur.execute("SELECT COUNT(*) FROM sugerencias")
     if cur.fetchone()[0] == 0:
         cur.execute("""
-            INSERT INTO sugerencias (nombre, correo, mensaje)
+            INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje)
             VALUES 
-            ('Comunidad Ambiental', 'contacto@ecoguia3r.org', 'Sugerimos instalar canecas de código de colores en el parque principal.'),
-            ('Carlos Ramírez', 'carlos.r@gmail.com', 'Excelente guía para aprender a separar plásticos y orgánicos.')
+            ('María Gómez', 'maria.gomez@eco.co', '+57 300 412 8890', 'Ingeniera Ambiental', 'Sugerimos instalar canecas de código de colores en el parque principal.'),
+            ('Carlos Rojas', 'carlos.rojas@udea.edu.co', '+57 314 785 2034', 'Docente Universitario', 'Excelente guía para aprender a separar plásticos y orgánicos.'),
+            ('Valentina Castro', 'valen.castro@gmail.com', '+57 321 904 5512', 'Diseñadora Gráfica', 'Talleres comunitarios de compostaje para aprovechar la caneca verde.')
         """)
 
     conn.commit()
@@ -133,7 +152,9 @@ class EcoGuiaHTTPRequestHandler(SimpleHTTPRequestHandler):
             conn = sqlite3.connect(str(DB_PATH))
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
-            cur.execute("SELECT id, nombre, correo, mensaje, fecha FROM sugerencias ORDER BY id DESC")
+            cur.execute(
+                "SELECT id, nombre, correo, COALESCE(telefono, '') as telefono, COALESCE(profesion, '') as profesion, mensaje, fecha FROM sugerencias ORDER BY id DESC"
+            )
             sugerencias = [dict(row) for row in cur.fetchall()]
             conn.close()
             self._responder_json({"exito": True, "total": len(sugerencias), "sugerencias": sugerencias})
@@ -179,22 +200,37 @@ class EcoGuiaHTTPRequestHandler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/sugerencias":
-            nombre = data.get("nombre", "").strip()
-            correo = data.get("correo", "").strip()
-            mensaje = data.get("mensaje", "").strip()
+            nombre = str(data.get("nombre", "")).strip()
+            correo = str(data.get("correo", "")).strip()
+            pais_codigo = str(data.get("pais_codigo", "+57")).strip()
+            telefono_raw = str(data.get("telefono", "")).strip()
+            telefono = (
+                telefono_raw
+                if telefono_raw.startswith("+") or not telefono_raw
+                else f"{pais_codigo} {telefono_raw}".strip()
+            )
+            profesion = str(data.get("profesion", "")).strip()
+            mensaje = str(data.get("mensaje", "")).strip()
 
-            if not nombre or not correo or not mensaje:
+            if not nombre or not correo or not telefono_raw or not profesion or not mensaje:
                 self._responder_json({
                     "exito": False,
-                    "error": "Todos los campos (nombre, correo, mensaje) son obligatorios."
+                    "error": "Todos los campos (nombre, correo, teléfono, profesión y mensaje) son obligatorios."
+                }, 400)
+                return
+
+            if not _validar_telefono(telefono):
+                self._responder_json({
+                    "exito": False,
+                    "error": "Formato de teléfono inválido (debe incluir entre 7 y 15 dígitos)."
                 }, 400)
                 return
 
             conn = sqlite3.connect(str(DB_PATH))
             cur = conn.cursor()
             cur.execute(
-                "INSERT INTO sugerencias (nombre, correo, mensaje) VALUES (?, ?, ?)",
-                (nombre, correo, mensaje)
+                "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
+                (nombre, correo, telefono, profesion, mensaje)
             )
             conn.commit()
             nuevo_id = cur.lastrowid

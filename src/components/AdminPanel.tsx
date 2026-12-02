@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Sugerencia, Administrador } from '../types';
-import { sqliteService } from '../db/sqlite';
+import { sqliteService, validateSugerenciaInput } from '../db/sqlite';
+import {
+  COUNTRY_CODES,
+  DEFAULT_COUNTRY_CODE,
+  formatPhoneWithCountryCode,
+  parsePhoneWithCountryCode,
+} from '../utils/phone';
 import { 
   Trash2, 
   Edit3, 
@@ -19,10 +25,15 @@ import {
   Mail,
   Calendar,
   MessageSquare,
-  ShieldCheck,
   UserCheck,
   Database,
-  FileCode
+  FileCode,
+  Save,
+  Plus,
+  Phone,
+  Briefcase,
+  Loader2,
+  Clock
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -48,8 +59,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Edit form state
   const [editNombre, setEditNombre] = useState('');
   const [editCorreo, setEditCorreo] = useState('');
+  const [editPaisCodigo, setEditPaisCodigo] = useState(DEFAULT_COUNTRY_CODE);
+  const [editTelefonoLocal, setEditTelefonoLocal] = useState('');
+  const [editProfesion, setEditProfesion] = useState('');
   const [editMensaje, setEditMensaje] = useState('');
   const [editError, setEditError] = useState('');
+
+  // Inline new suggestion form state (with debounced autosave)
+  const [isCreatingSugerencia, setIsCreatingSugerencia] = useState(false);
+  const [newRecordId, setNewRecordId] = useState<number | null>(null);
+  const [newNombre, setNewNombre] = useState('');
+  const [newCorreo, setNewCorreo] = useState('');
+  const [newPaisCodigo, setNewPaisCodigo] = useState(DEFAULT_COUNTRY_CODE);
+  const [newTelefonoLocal, setNewTelefonoLocal] = useState('');
+  const [newProfesion, setNewProfesion] = useState('');
+  const [newMensaje, setNewMensaje] = useState('');
+  const [newFormError, setNewFormError] = useState('');
+
+  // Autosave & explicit DB sync state
+  const [saveState, setSaveState] = useState<{
+    status: 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+    label: string;
+    timestamp?: string;
+  }>({
+    status: 'idle',
+    label: 'Sincronizado con la base de datos',
+  });
+
+  // Refs to prevent duplicate inserts and race conditions
+  const activeNewIdRef = useRef<number | null>(null);
+  const lastNewSavedSnapshotRef = useRef<string>('');
+  const newAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastEditSavedSnapshotRef = useRef<string>('');
+  const isSavingRef = useRef<boolean>(false);
+  const saveSequenceRef = useRef<number>(0);
 
   // Password change state
   const [changingPassAdmin, setChangingPassAdmin] = useState<Administrador | null>(null);
@@ -67,10 +111,237 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const reloadData = () => {
+  const reloadData = useCallback(() => {
     setSugerencias(sqliteService.getSugerencias());
     setAdministradores(sqliteService.getAdministradores());
     onRefresh();
+  }, [onRefresh]);
+
+  const formatTimeNow = () =>
+    new Date().toLocaleTimeString('es-CO', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+  const buildSnapshot = (
+    id: number | null,
+    nombre: string,
+    correo: string,
+    telefono: string,
+    profesion: string,
+    mensaje: string
+  ) =>
+    JSON.stringify({
+      id: id ?? null,
+      nombre: nombre.trim(),
+      correo: correo.trim(),
+      telefono: telefono.trim().replace(/\s+/g, ' '),
+      profesion: profesion.trim(),
+      mensaje: mensaje.trim(),
+    });
+
+  const clearNewAutoSaveTimer = () => {
+    if (newAutoSaveTimerRef.current) {
+      clearTimeout(newAutoSaveTimerRef.current);
+      newAutoSaveTimerRef.current = null;
+    }
+  };
+
+  const clearEditAutoSaveTimer = () => {
+    if (editAutoSaveTimerRef.current) {
+      clearTimeout(editAutoSaveTimerRef.current);
+      editAutoSaveTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearNewAutoSaveTimer();
+      clearEditAutoSaveTimer();
+    };
+  }, []);
+
+  const persistNewRecord = useCallback(
+    (isManual: boolean): boolean => {
+      clearNewAutoSaveTimer();
+
+      const telefonoCompleto = formatPhoneWithCountryCode(newPaisCodigo, newTelefonoLocal);
+      const validationError = validateSugerenciaInput({
+        nombre: newNombre,
+        correo: newCorreo,
+        telefono: telefonoCompleto,
+        profesion: newProfesion,
+        mensaje: newMensaje,
+      });
+
+      if (validationError) {
+        if (isManual) {
+          setNewFormError(validationError);
+          setSaveState({ status: 'error', label: validationError });
+        }
+        return false;
+      }
+
+      const currentId = activeNewIdRef.current;
+      const snapshot = buildSnapshot(
+        currentId,
+        newNombre,
+        newCorreo,
+        telefonoCompleto,
+        newProfesion,
+        newMensaje
+      );
+
+      if (snapshot === lastNewSavedSnapshotRef.current && currentId !== null) {
+        setNewFormError('');
+        setSaveState({
+          status: 'saved',
+          label: isManual ? 'Sincronizado (sin cambios pendientes)' : 'Guardado automáticamente',
+          timestamp: formatTimeNow(),
+        });
+        return true;
+      }
+
+      if (isSavingRef.current) {
+        return false;
+      }
+
+      isSavingRef.current = true;
+      const seq = ++saveSequenceRef.current;
+      setNewFormError('');
+      setSaveState({ status: 'saving', label: 'Guardando...' });
+
+      try {
+        const res = sqliteService.saveSugerencia({
+          id: currentId,
+          nombre: newNombre,
+          correo: newCorreo,
+          telefono: telefonoCompleto,
+          profesion: newProfesion,
+          mensaje: newMensaje,
+        });
+
+        if (seq !== saveSequenceRef.current) {
+          return res.success;
+        }
+
+        if (res.success && res.sugerencia) {
+          // Promover ID de forma síncrona para evitar duplicados en siguientes disparos
+          activeNewIdRef.current = res.sugerencia.id;
+          setNewRecordId(res.sugerencia.id);
+          lastNewSavedSnapshotRef.current = buildSnapshot(
+            res.sugerencia.id,
+            res.sugerencia.nombre,
+            res.sugerencia.correo,
+            res.sugerencia.telefono,
+            res.sugerencia.profesion,
+            res.sugerencia.mensaje
+          );
+          reloadData();
+          setSaveState({
+            status: 'saved',
+            label: isManual
+              ? `Guardado en base de datos (#${res.sugerencia.id})`
+              : `Guardado automáticamente (#${res.sugerencia.id})`,
+            timestamp: formatTimeNow(),
+          });
+          return true;
+        } else {
+          const errMsg = res.error || 'No se pudo guardar el registro.';
+          setNewFormError(errMsg);
+          setSaveState({ status: 'error', label: errMsg });
+          return false;
+        }
+      } finally {
+        isSavingRef.current = false;
+      }
+    },
+    [newNombre, newCorreo, newPaisCodigo, newTelefonoLocal, newProfesion, newMensaje, reloadData]
+  );
+
+  // Debounced autosave (650ms) for new record creation
+  useEffect(() => {
+    if (!isCreatingSugerencia) return;
+
+    const hasAnyInput =
+      newNombre.trim() !== '' ||
+      newCorreo.trim() !== '' ||
+      newTelefonoLocal.trim() !== '' ||
+      newProfesion.trim() !== '' ||
+      newMensaje.trim() !== '';
+
+    if (!hasAnyInput && activeNewIdRef.current === null) {
+      setSaveState({ status: 'idle', label: 'Sincronizado con la base de datos' });
+      return;
+    }
+
+    const telefonoCompleto = formatPhoneWithCountryCode(newPaisCodigo, newTelefonoLocal);
+    const currentSnapshot = buildSnapshot(
+      activeNewIdRef.current,
+      newNombre,
+      newCorreo,
+      telefonoCompleto,
+      newProfesion,
+      newMensaje
+    );
+
+    if (currentSnapshot === lastNewSavedSnapshotRef.current && activeNewIdRef.current !== null) {
+      return;
+    }
+
+    const validationError = validateSugerenciaInput({
+      nombre: newNombre,
+      correo: newCorreo,
+      telefono: telefonoCompleto,
+      profesion: newProfesion,
+      mensaje: newMensaje,
+    });
+
+    clearNewAutoSaveTimer();
+
+    if (validationError) {
+      setSaveState({
+        status: 'pending',
+        label: 'Completa los campos obligatorios para autoguardar',
+      });
+      return;
+    }
+
+    setNewFormError('');
+    setSaveState({ status: 'pending', label: 'Escribiendo... autoguardado pendiente' });
+
+    newAutoSaveTimerRef.current = setTimeout(() => {
+      persistNewRecord(false);
+    }, 650);
+
+    return () => {
+      clearNewAutoSaveTimer();
+    };
+  }, [
+    isCreatingSugerencia,
+    newNombre,
+    newCorreo,
+    newPaisCodigo,
+    newTelefonoLocal,
+    newProfesion,
+    newMensaje,
+    persistNewRecord,
+  ]);
+
+  const handleResetNewSugerencia = () => {
+    clearNewAutoSaveTimer();
+    activeNewIdRef.current = null;
+    lastNewSavedSnapshotRef.current = '';
+    setNewRecordId(null);
+    setNewNombre('');
+    setNewCorreo('');
+    setNewPaisCodigo(DEFAULT_COUNTRY_CODE);
+    setNewTelefonoLocal('');
+    setNewProfesion('');
+    setNewMensaje('');
+    setNewFormError('');
+    setSaveState({ status: 'idle', label: 'Listo para un nuevo registro' });
   };
 
   const handleDelete = (s: Sugerencia) => {
@@ -79,10 +350,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const confirmDeleteSugerencia = () => {
     if (!deletingSugerencia) return;
-    const ok = sqliteService.deleteSugerencia(deletingSugerencia.id);
+    const deletedId = deletingSugerencia.id;
+    const deletedName = deletingSugerencia.nombre;
+    const ok = sqliteService.deleteSugerencia(deletedId);
     if (ok) {
-      const deletedName = deletingSugerencia.nombre;
-      const deletedId = deletingSugerencia.id;
+      if (activeNewIdRef.current === deletedId) {
+        handleResetNewSugerencia();
+      }
       setDeletingSugerencia(null);
       reloadData();
       setFeedbackMessage({
@@ -99,34 +373,247 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleStartEdit = (s: Sugerencia) => {
+    clearEditAutoSaveTimer();
+    const parsed = parsePhoneWithCountryCode(s.telefono);
     setEditingSugerencia(s);
     setEditNombre(s.nombre);
     setEditCorreo(s.correo);
+    setEditPaisCodigo(parsed.countryCode);
+    setEditTelefonoLocal(parsed.localNumber);
+    setEditProfesion(s.profesion || '');
     setEditMensaje(s.mensaje);
     setEditError('');
+    lastEditSavedSnapshotRef.current = buildSnapshot(
+      s.id,
+      s.nombre,
+      s.correo,
+      formatPhoneWithCountryCode(parsed.countryCode, parsed.localNumber),
+      s.profesion || '',
+      s.mensaje
+    );
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistEditSugerencia = useCallback(
+    (isManual: boolean): boolean => {
+      clearEditAutoSaveTimer();
+      if (!editingSugerencia) return false;
+
+      const telefonoCompleto = formatPhoneWithCountryCode(editPaisCodigo, editTelefonoLocal);
+      const validationError = validateSugerenciaInput({
+        nombre: editNombre,
+        correo: editCorreo,
+        telefono: telefonoCompleto,
+        profesion: editProfesion,
+        mensaje: editMensaje,
+      });
+
+      if (validationError) {
+        if (isManual) {
+          setEditError(validationError);
+          setSaveState({ status: 'error', label: validationError });
+        }
+        return false;
+      }
+
+      const snapshot = buildSnapshot(
+        editingSugerencia.id,
+        editNombre,
+        editCorreo,
+        telefonoCompleto,
+        editProfesion,
+        editMensaje
+      );
+
+      if (snapshot === lastEditSavedSnapshotRef.current) {
+        setEditError('');
+        setSaveState({
+          status: 'saved',
+          label: isManual ? 'Cambios ya sincronizados' : 'Guardado automáticamente',
+          timestamp: formatTimeNow(),
+        });
+        return true;
+      }
+
+      if (isSavingRef.current) return false;
+      isSavingRef.current = true;
+      setEditError('');
+      setSaveState({ status: 'saving', label: 'Guardando...' });
+
+      try {
+        const res = sqliteService.saveSugerencia({
+          id: editingSugerencia.id,
+          nombre: editNombre,
+          correo: editCorreo,
+          telefono: telefonoCompleto,
+          profesion: editProfesion,
+          mensaje: editMensaje,
+        });
+
+        if (res.success && res.sugerencia) {
+          lastEditSavedSnapshotRef.current = buildSnapshot(
+            res.sugerencia.id,
+            res.sugerencia.nombre,
+            res.sugerencia.correo,
+            res.sugerencia.telefono,
+            res.sugerencia.profesion,
+            res.sugerencia.mensaje
+          );
+          reloadData();
+          setSaveState({
+            status: 'saved',
+            label: isManual
+              ? `Registro #${res.sugerencia.id} guardado`
+              : `Guardado automáticamente (#${res.sugerencia.id})`,
+            timestamp: formatTimeNow(),
+          });
+          return true;
+        } else {
+          const err = res.error || 'No se pudo guardar la modificación.';
+          setEditError(err);
+          setSaveState({ status: 'error', label: err });
+          return false;
+        }
+      } finally {
+        isSavingRef.current = false;
+      }
+    },
+    [
+      editingSugerencia,
+      editNombre,
+      editCorreo,
+      editPaisCodigo,
+      editTelefonoLocal,
+      editProfesion,
+      editMensaje,
+      reloadData,
+    ]
+  );
+
+  // Debounced autosave (650ms) inside Edit Suggestion modal
+  useEffect(() => {
     if (!editingSugerencia) return;
 
-    if (!editNombre.trim() || !editCorreo.trim() || !editMensaje.trim()) {
-      setEditError('Todos los campos son obligatorios.');
-      return;
-    }
-
-    const success = sqliteService.updateSugerencia(
+    const telefonoCompleto = formatPhoneWithCountryCode(editPaisCodigo, editTelefonoLocal);
+    const snapshot = buildSnapshot(
       editingSugerencia.id,
       editNombre,
       editCorreo,
+      telefonoCompleto,
+      editProfesion,
       editMensaje
     );
 
-    if (success) {
+    if (snapshot === lastEditSavedSnapshotRef.current) return;
+
+    const validationError = validateSugerenciaInput({
+      nombre: editNombre,
+      correo: editCorreo,
+      telefono: telefonoCompleto,
+      profesion: editProfesion,
+      mensaje: editMensaje,
+    });
+
+    clearEditAutoSaveTimer();
+
+    if (validationError) {
+      setSaveState({ status: 'pending', label: 'Completa los campos obligatorios' });
+      return;
+    }
+
+    setEditError('');
+    setSaveState({ status: 'pending', label: 'Editando... autoguardado pendiente' });
+
+    editAutoSaveTimerRef.current = setTimeout(() => {
+      persistEditSugerencia(false);
+    }, 650);
+
+    return () => {
+      clearEditAutoSaveTimer();
+    };
+  }, [
+    editingSugerencia,
+    editNombre,
+    editCorreo,
+    editPaisCodigo,
+    editTelefonoLocal,
+    editProfesion,
+    editMensaje,
+    persistEditSugerencia,
+  ]);
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = persistEditSugerencia(true);
+    if (ok) {
       setEditingSugerencia(null);
+      setFeedbackMessage({
+        type: 'success',
+        text: `Los cambios del registro #${editingSugerencia?.id} se guardaron en la base de datos.`,
+      });
+      setTimeout(() => setFeedbackMessage(null), 4000);
+    }
+  };
+
+  // Explicit "Guardar en base de datos" button handler
+  const handleForceSaveToDatabase = () => {
+    clearNewAutoSaveTimer();
+    clearEditAutoSaveTimer();
+
+    if (editingSugerencia) {
+      const ok = persistEditSugerencia(true);
+      if (!ok) return;
+      const sync = sqliteService.syncDatabase();
       reloadData();
+      if (sync.success) {
+        setFeedbackMessage({
+          type: 'success',
+          text: `Cambios guardados y sincronizados en la base de datos (${sync.totalSugerencias} registros).`,
+        });
+        setTimeout(() => setFeedbackMessage(null), 4000);
+      }
+      return;
+    }
+
+    if (isCreatingSugerencia) {
+      const hasAnyInput =
+        newNombre.trim() !== '' ||
+        newCorreo.trim() !== '' ||
+        newTelefonoLocal.trim() !== '' ||
+        newProfesion.trim() !== '' ||
+        newMensaje.trim() !== '';
+
+      if (hasAnyInput || activeNewIdRef.current !== null) {
+        const ok = persistNewRecord(true);
+        if (!ok) {
+          setFeedbackMessage({
+            type: 'error',
+            text: 'Revisa los campos obligatorios del nuevo registro antes de guardar.',
+          });
+          setTimeout(() => setFeedbackMessage(null), 4000);
+          return;
+        }
+      }
+    }
+
+    const sync = sqliteService.syncDatabase();
+    reloadData();
+    if (sync.success) {
+      setSaveState({
+        status: 'saved',
+        label: 'Base de datos sincronizada',
+        timestamp: sync.syncedAt,
+      });
+      setFeedbackMessage({
+        type: 'success',
+        text: `Base de datos guardada y sincronizada correctamente (${sync.totalSugerencias} registros en Buzón Ciudadano).`,
+      });
+      setTimeout(() => setFeedbackMessage(null), 4000);
     } else {
-      setEditError('No se pudo guardar la modificación.');
+      setSaveState({ status: 'error', label: sync.error || 'Error de sincronización' });
+      setFeedbackMessage({
+        type: 'error',
+        text: sync.error || 'Error al sincronizar con la base de datos.',
+      });
     }
   };
 
@@ -163,6 +650,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <th>ID</th>
               <th>Nombre del Remitente</th>
               <th>Correo Electrónico</th>
+              <th>Teléfono</th>
+              <th>Profesión</th>
               <th>Propuesta o Sugerencia</th>
               <th>Fecha y Hora</th>
             </tr>
@@ -176,6 +665,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <td>${s.id}</td>
           <td>${escapeHtml(s.nombre)}</td>
           <td>${escapeHtml(s.correo)}</td>
+          <td>${escapeHtml(s.telefono || 'No registrado')}</td>
+          <td>${escapeHtml(s.profesion || 'No registrado')}</td>
           <td>${escapeHtml(s.mensaje)}</td>
           <td>${s.fecha}</td>
         </tr>
@@ -281,6 +772,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const filtered = sugerencias.filter(s =>
     s.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
     s.correo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (s.telefono || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (s.profesion || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
     s.mensaje.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -313,7 +806,48 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+            {/* Indicador discreto de estado de autoguardado */}
+            <div
+              className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-2 transition-colors ${
+                saveState.status === 'saving'
+                  ? 'bg-amber-50 text-amber-900 border-amber-200'
+                  : saveState.status === 'saved'
+                  ? 'bg-emerald-50 text-[#174D32] border-emerald-200'
+                  : saveState.status === 'pending'
+                  ? 'bg-sky-50 text-sky-900 border-sky-200'
+                  : saveState.status === 'error'
+                  ? 'bg-rose-50 text-rose-900 border-rose-200'
+                  : 'bg-[#F4FBF5] text-[#4A5A4E] border-[#C5DDCB]'
+              }`}
+              title={saveState.label}
+            >
+              {saveState.status === 'saving' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" />
+              ) : saveState.status === 'error' ? (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+              ) : saveState.status === 'pending' ? (
+                <Clock className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#2E7D32] shrink-0" />
+              )}
+              <span className="truncate max-w-[210px]">
+                {saveState.label}
+                {saveState.timestamp ? ` · ${saveState.timestamp}` : ''}
+              </span>
+            </div>
+
+            {/* Botón explícito de guardado en base de datos */}
+            <button
+              type="button"
+              onClick={handleForceSaveToDatabase}
+              className="btn-shine px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-[#2E7D32] hover:bg-[#1B5E20] active:scale-95 text-white transition-all cursor-pointer flex items-center gap-2 shadow-md hover:shadow-lg"
+              title="Guardar cambios pendientes y sincronizar con la base de datos"
+            >
+              <Save className="w-4 h-4" />
+              <span>Guardar en base de datos</span>
+            </button>
+
             <button
               onClick={onGoHome}
               className="px-4 py-2.5 rounded-xl text-sm font-bold text-[#174D32] hover:bg-emerald-50 border border-[#C5DDCB] transition-colors cursor-pointer shadow-xs"
@@ -431,7 +965,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+              <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isCreatingSugerencia) {
+                      setIsCreatingSugerencia(false);
+                    } else {
+                      handleResetNewSugerencia();
+                      setIsCreatingSugerencia(true);
+                    }
+                  }}
+                  className={`px-4 py-3 rounded-xl text-sm font-extrabold transition-all flex items-center gap-2 cursor-pointer shadow-sm border ${
+                    isCreatingSugerencia
+                      ? 'bg-emerald-100 text-[#174D32] border-emerald-400'
+                      : 'bg-white hover:bg-emerald-50 text-[#174D32] border-[#C5DDCB]'
+                  }`}
+                  title="Crear un nuevo registro en Buzón Ciudadano con autoguardado"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{isCreatingSugerencia ? 'Ocultar formulario' : 'Nuevo registro'}</span>
+                </button>
+
                 <button
                   onClick={reloadData}
                   className="p-3 rounded-xl bg-white hover:bg-emerald-50 text-[#174D32] border border-[#C5DDCB] text-sm font-bold transition-colors cursor-pointer shadow-sm"
@@ -460,6 +1015,145 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
+            {/* Formulario de Nuevo Registro con Autoguardado (Buzón Ciudadano) */}
+            {isCreatingSugerencia && (
+              <div className="bg-white rounded-3xl p-6 sm:p-7 border-2 border-emerald-300 shadow-lg space-y-5 animate-in fade-in duration-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E3F1E6] pb-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-display font-bold text-lg sm:text-xl text-[#1F2E24]">
+                        Nuevo registro en Buzón Ciudadano
+                      </h3>
+                      {newRecordId !== null && (
+                        <span className="bg-emerald-100 text-[#174D32] text-xs font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300">
+                          ID #{newRecordId} activo
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#4A5A4E] mt-0.5">
+                      Al completar los campos obligatorios se guardará automáticamente en la base de datos tras 650 ms sin duplicar filas.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetNewSugerencia}
+                      className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#1F2E24] text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      Limpiar / Nuevo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleForceSaveToDatabase}
+                      className="px-4 py-2 rounded-xl bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Guardar ahora</span>
+                    </button>
+                  </div>
+                </div>
+
+                {newFormError && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-bold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{newFormError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Nombre completo <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={newNombre}
+                      onChange={(e) => setNewNombre(e.target.value)}
+                      onBlur={() => persistNewRecord(false)}
+                      placeholder="Ej. Laura Mendoza"
+                      required
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Correo electrónico <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={newCorreo}
+                      onChange={(e) => setNewCorreo(e.target.value)}
+                      onBlur={() => persistNewRecord(false)}
+                      placeholder="laura@ejemplo.com"
+                      required
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Teléfono <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        aria-label="Indicativo del país"
+                        value={newPaisCodigo}
+                        onChange={(e) => setNewPaisCodigo(e.target.value)}
+                        className="w-28 shrink-0 bg-[#F4FBF5] text-[#1F2E24] text-xs font-bold rounded-xl px-2 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] cursor-pointer"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.flag} {c.code} ({c.country})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        value={newTelefonoLocal}
+                        onChange={(e) => setNewTelefonoLocal(e.target.value)}
+                        onBlur={() => persistNewRecord(false)}
+                        placeholder="300 412 8890"
+                        required
+                        className="w-full min-w-0 bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Profesión <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={newProfesion}
+                      onChange={(e) => setNewProfesion(e.target.value)}
+                      onBlur={() => persistNewRecord(false)}
+                      placeholder="Ej. Bióloga"
+                      required
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                    Mensaje o propuesta <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newMensaje}
+                    onChange={(e) => setNewMensaje(e.target.value)}
+                    onBlur={() => persistNewRecord(false)}
+                    placeholder="Escribe la sugerencia o comentario ciudadano..."
+                    required
+                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs sm:text-sm rounded-xl p-3.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] resize-y"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Table */}
             <div className="bg-white rounded-3xl border border-[#C5DDCB] shadow-elevation-2 overflow-hidden">
               <div className="p-6 border-b border-[#E3F1E6] flex items-center justify-between bg-gradient-to-r from-[#F4FBF5] to-white">
@@ -481,35 +1175,53 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <table className="w-full text-left text-sm sm:text-base">
                     <thead>
                       <tr className="bg-[#E8F5E9] text-[#174D32] font-extrabold border-b border-[#C5DDCB] text-sm">
-                        <th className="py-4 px-5 w-14 text-center">ID</th>
-                        <th className="py-4 px-5">Remitente</th>
-                        <th className="py-4 px-5">Correo</th>
-                        <th className="py-4 px-5">Mensaje</th>
-                        <th className="py-4 px-5 whitespace-nowrap">Fecha</th>
-                        <th className="py-4 px-5 text-center w-40">Acciones</th>
+                        <th className="py-4 px-4 w-14 text-center">ID</th>
+                        <th className="py-4 px-4">Remitente</th>
+                        <th className="py-4 px-4">Correo</th>
+                        <th className="py-4 px-4 whitespace-nowrap">Teléfono</th>
+                        <th className="py-4 px-4">Profesión</th>
+                        <th className="py-4 px-4">Mensaje</th>
+                        <th className="py-4 px-4 whitespace-nowrap">Fecha</th>
+                        <th className="py-4 px-4 text-center w-40">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E3F1E6]">
                       {filtered.map((s) => (
                         <tr key={s.id} className="hover:bg-[#F4FBF5] transition-colors">
-                          <td className="py-4 px-5 font-mono font-bold text-center text-[#2E7D32]">
+                          <td className="py-4 px-4 font-mono font-bold text-center text-[#2E7D32]">
                             {s.id}
                           </td>
-                          <td className="py-4 px-5 font-bold text-[#1F2E24]">
+                          <td className="py-4 px-4 font-bold text-[#1F2E24] whitespace-nowrap">
                             {s.nombre}
                           </td>
-                          <td className="py-4 px-5 text-[#4A5A4E]">
+                          <td className="py-4 px-4 text-[#4A5A4E] text-xs sm:text-sm">
                             <a href={`mailto:${s.correo}`} className="underline hover:text-[#2E7D32]">
                               {s.correo}
                             </a>
                           </td>
-                          <td className="py-4 px-5 text-[#1F2E24] max-w-sm truncate text-sm" title={s.mensaje}>
+                          <td className="py-4 px-4 text-xs sm:text-sm font-mono whitespace-nowrap">
+                            {s.telefono ? (
+                              <span className="text-[#1F2E24] font-semibold">{s.telefono}</span>
+                            ) : (
+                              <span className="text-slate-400 italic font-sans">No registrado</span>
+                            )}
+                          </td>
+                          <td className="py-4 px-4 text-xs sm:text-sm">
+                            {s.profesion ? (
+                              <span className="inline-block bg-emerald-50 text-[#174D32] font-semibold px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                                {s.profesion}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 italic">No registrado</span>
+                            )}
+                          </td>
+                          <td className="py-4 px-4 text-[#1F2E24] max-w-xs truncate text-sm" title={s.mensaje}>
                             {s.mensaje}
                           </td>
-                          <td className="py-4 px-5 text-xs sm:text-sm font-mono text-[#4A5A4E] whitespace-nowrap">
+                          <td className="py-4 px-4 text-xs font-mono text-[#4A5A4E] whitespace-nowrap">
                             {s.fecha}
                           </td>
-                          <td className="py-4 px-5 text-center">
+                          <td className="py-4 px-4 text-center">
                             <div className="inline-flex items-center gap-2">
                               {/* Visualizar */}
                               <button
@@ -847,21 +1559,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <p className="font-bold text-[#1F2E24] text-base mt-0.5">{viewingSugerencia.nombre}</p>
               </div>
 
-              <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#2E7D32]" />
-                <div>
-                  <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Correo Electrónico</p>
-                  <a href={`mailto:${viewingSugerencia.correo}`} className="font-bold text-[#1F2E24] hover:underline">
-                    {viewingSugerencia.correo}
-                  </a>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#2E7D32] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Correo Electrónico</p>
+                    <a href={`mailto:${viewingSugerencia.correo}`} className="font-bold text-[#1F2E24] hover:underline truncate block">
+                      {viewingSugerencia.correo}
+                    </a>
+                  </div>
                 </div>
-              </div>
 
-              <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#2E7D32]" />
-                <div>
-                  <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Fecha de Envío</p>
-                  <p className="font-mono text-[#1F2E24]">{viewingSugerencia.fecha}</p>
+                <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
+                  <Phone className="w-4 h-4 text-[#2E7D32] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Teléfono</p>
+                    {viewingSugerencia.telefono ? (
+                      <a href={`tel:${viewingSugerencia.telefono}`} className="font-mono font-bold text-[#1F2E24] hover:underline">
+                        {viewingSugerencia.telefono}
+                      </a>
+                    ) : (
+                      <span className="text-slate-400 italic">No registrado</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
+                  <Briefcase className="w-4 h-4 text-[#2E7D32] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Profesión</p>
+                    {viewingSugerencia.profesion ? (
+                      <p className="font-bold text-[#1F2E24]">{viewingSugerencia.profesion}</p>
+                    ) : (
+                      <span className="text-slate-400 italic">No registrado</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-[#F4FBF5] p-3.5 rounded-2xl border border-[#C5DDCB] flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-[#2E7D32] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#4A5A4E] uppercase">Fecha de Envío</p>
+                    <p className="font-mono text-[#1F2E24]">{viewingSugerencia.fecha}</p>
+                  </div>
                 </div>
               </div>
 
@@ -933,35 +1673,81 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             )}
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                  Nombre completo
-                </label>
-                <input
-                  type="text"
-                  value={editNombre}
-                  onChange={(e) => setEditNombre(e.target.value)}
-                  required
-                  className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                    Nombre completo <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editNombre}
+                    onChange={(e) => setEditNombre(e.target.value)}
+                    required
+                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                    Correo electrónico <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={editCorreo}
+                    onChange={(e) => setEditCorreo(e.target.value)}
+                    required
+                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                    Teléfono <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      aria-label="Indicativo del país"
+                      value={editPaisCodigo}
+                      onChange={(e) => setEditPaisCodigo(e.target.value)}
+                      className="w-24 shrink-0 bg-[#F4FBF5] text-[#1F2E24] text-xs font-bold rounded-xl px-2 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50] cursor-pointer"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.flag} {c.code} ({c.country})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="tel"
+                      value={editTelefonoLocal}
+                      onChange={(e) => setEditTelefonoLocal(e.target.value)}
+                      placeholder="300 412 8890"
+                      required
+                      className="w-full min-w-0 bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                    Profesión <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editProfesion}
+                    onChange={(e) => setEditProfesion(e.target.value)}
+                    placeholder="Ej. Ingeniera Ambiental"
+                    required
+                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                  Correo electrónico
-                </label>
-                <input
-                  type="email"
-                  value={editCorreo}
-                  onChange={(e) => setEditCorreo(e.target.value)}
-                  required
-                  className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
-                  Mensaje o propuesta
+                  Mensaje o propuesta <span className="text-rose-500">*</span>
                 </label>
                 <textarea
                   rows={4}
@@ -972,20 +1758,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingSugerencia(null)}
-                  className="px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-[#1F2E24] text-xs font-bold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold shadow-md cursor-pointer"
-                >
-                  Guardar Cambios
-                </button>
+              <div className="flex items-center justify-between gap-2.5 pt-2">
+                <span className="text-[11px] font-semibold text-[#4A5A4E]">
+                  {saveState.status === 'saving'
+                    ? 'Guardando...'
+                    : saveState.status === 'saved'
+                    ? '✓ Guardado automáticamente'
+                    : 'Autoguardado activo (650 ms)'}
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingSugerencia(null)}
+                    className="px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-[#1F2E24] text-xs font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-6 py-2 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold shadow-md cursor-pointer"
+                  >
+                    Guardar Cambios
+                  </button>
+                </div>
               </div>
             </form>
           </div>

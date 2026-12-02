@@ -1,4 +1,3 @@
-
 {% extends "base.html" %}
 
 {% block content %}
@@ -56,7 +55,7 @@
   <form method="post" action="{{ url_for('create_suggestion') }}">
 
     <div>
-      <label for="nombre">Nombre</label><br>
+      <label for="nombre">Nombre *</label><br>
       <input
         type="text"
         id="nombre"
@@ -68,7 +67,7 @@
     <br>
 
     <div>
-      <label for="correo">Correo electrónico</label><br>
+      <label for="correo">Correo electrónico *</label><br>
       <input
         type="email"
         id="correo"
@@ -80,7 +79,44 @@
     <br>
 
     <div>
-      <label for="mensaje">Mensaje</label><br>
+      <label for="telefono">Teléfono *</label><br>
+      <select id="pais_codigo" name="pais_codigo" required>
+        <option value="+57" selected>🇨🇴 +57 (Colombia)</option>
+        <option value="+52">🇲🇽 +52 (México)</option>
+        <option value="+34">🇪🇸 +34 (España)</option>
+        <option value="+54">🇦🇷 +54 (Argentina)</option>
+        <option value="+56">🇨🇱 +56 (Chile)</option>
+        <option value="+51">🇵🇪 +51 (Perú)</option>
+        <option value="+593">🇪🇨 +593 (Ecuador)</option>
+        <option value="+58">🇻🇪 +58 (Venezuela)</option>
+        <option value="+1">🇺🇸 +1 (EE. UU. / Canadá)</option>
+      </select>
+      <input
+        type="tel"
+        id="telefono"
+        name="telefono"
+        placeholder="300 412 8890"
+        required
+      >
+    </div>
+
+    <br>
+
+    <div>
+      <label for="profesion">Profesión *</label><br>
+      <input
+        type="text"
+        id="profesion"
+        name="profesion"
+        placeholder="Ej. Ingeniera Ambiental"
+        required
+      >
+    </div>
+
+    <br>
+
+    <div>
+      <label for="mensaje">Mensaje *</label><br>
       <textarea
         id="mensaje"
         name="mensaje"
@@ -95,5 +131,3 @@
 
   </form>
 {% endblock %}
-```
-

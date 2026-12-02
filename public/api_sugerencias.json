@@ -8,6 +8,8 @@
       "id": 3,
       "nombre": "Valentina Castro",
       "correo": "valen.castro@gmail.com",
+      "telefono": "+57 321 904 5512",
+      "profesion": "Diseñadora Gráfica",
       "mensaje": "Talleres comunitarios de compostaje para aprovechar la caneca verde.",
       "fecha": "2026-10-09 00:59:10"
     },
@@ -15,6 +17,8 @@
       "id": 2,
       "nombre": "Carlos Rojas",
       "correo": "carlos.rojas@udea.edu.co",
+      "telefono": "+57 314 785 2034",
+      "profesion": "Docente Universitario",
       "mensaje": "Agregar infografías descargables para las zonas comunes de conjuntos residenciales.",
       "fecha": "2026-10-09 00:59:10"
     },
@@ -22,9 +26,11 @@
       "id": 1,
       "nombre": "María Gómez",
       "correo": "maria.gomez@eco.co",
+      "telefono": "+57 300 412 8890",
+      "profesion": "Ingeniera Ambiental",
       "mensaje": "Instalar puntos limpios de pilas y bombillos posconsumo en los parques.",
       "fecha": "2026-10-09 00:59:10"
     }
   ],
-  "fecha_consulta": "2026-10-10T00:41:45.830395"
+  "fecha_consulta": "2026-12-02T01:59:18.881828"
 }

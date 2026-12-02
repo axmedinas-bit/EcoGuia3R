@@ -204,7 +204,14 @@ def obtener_estadisticas_db(db_path: str = "instance/app.db") -> Dict[str, Any]:
         cur.execute("SELECT COUNT(*) as cant FROM administradores")
         total_admin = cur.fetchone()["cant"]
 
-        cur.execute("SELECT id, nombre, correo, mensaje, fecha FROM sugerencias ORDER BY id DESC LIMIT 5")
+        cur.execute("PRAGMA table_info(sugerencias)")
+        cols = {row[1] for row in cur.fetchall()}
+        tel_expr = "COALESCE(telefono, '') as telefono" if "telefono" in cols else "'' as telefono"
+        prof_expr = "COALESCE(profesion, '') as profesion" if "profesion" in cols else "'' as profesion"
+
+        cur.execute(
+            f"SELECT id, nombre, correo, {tel_expr}, {prof_expr}, mensaje, fecha FROM sugerencias ORDER BY id DESC LIMIT 5"
+        )
         ultimas = [dict(row) for row in cur.fetchall()]
 
         return {
@@ -245,7 +252,12 @@ def exportar_sugerencias_csv(db_path: str = "instance/app.db", output_path: str 
 
     conn = sqlite3.connect(str(path))
     cur = conn.cursor()
-    cur.execute("SELECT id, nombre, correo, mensaje, fecha FROM sugerencias ORDER BY id ASC")
+    cur.execute("PRAGMA table_info(sugerencias)")
+    cols = {row[1] for row in cur.fetchall()}
+    tel_expr = "COALESCE(telefono, '')" if "telefono" in cols else "''"
+    prof_expr = "COALESCE(profesion, '')" if "profesion" in cols else "''"
+
+    cur.execute(f"SELECT id, nombre, correo, {tel_expr}, {prof_expr}, mensaje, fecha FROM sugerencias ORDER BY id ASC")
     rows = cur.fetchall()
     conn.close()
 
@@ -254,7 +266,7 @@ def exportar_sugerencias_csv(db_path: str = "instance/app.db", output_path: str 
 
     with open(out_file, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["ID", "Nombre", "Correo", "Mensaje", "Fecha"])
+        writer.writerow(["ID", "Nombre", "Correo", "Teléfono", "Profesión", "Mensaje", "Fecha"])
         writer.writerows(rows)
     return True
 

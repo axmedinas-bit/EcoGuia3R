@@ -62,7 +62,11 @@ def comando_listar():
 
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
-    cur.execute("SELECT id, nombre, correo, mensaje, fecha FROM sugerencias ORDER BY id DESC")
+    cur.execute("PRAGMA table_info(sugerencias)")
+    cols = {row[1] for row in cur.fetchall()}
+    tel_expr = "COALESCE(telefono, '')" if "telefono" in cols else "''"
+    prof_expr = "COALESCE(profesion, '')" if "profesion" in cols else "''"
+    cur.execute(f"SELECT id, nombre, correo, {tel_expr}, {prof_expr}, mensaje, fecha FROM sugerencias ORDER BY id DESC")
     filas = cur.fetchall()
     conn.close()
 
@@ -71,18 +75,20 @@ def comando_listar():
         return
 
     for fila in filas:
-        print(f"ID #{fila[0]} | Fecha: {fila[4]}")
-        print(f"👤 De: {fila[1]} <{fila[2]}>")
-        print(f"💬 Mensaje: {fila[3]}")
+        tel = fila[3] or "No registrado"
+        prof = fila[4] or "No registrado"
+        print(f"ID #{fila[0]} | Fecha: {fila[6]}")
+        print(f"👤 De: {fila[1]} <{fila[2]}> | 📞 {tel} | 💼 {prof}")
+        print(f"💬 Mensaje: {fila[5]}")
         print("─" * 65)
 
 
-def comando_agregar(nombre: str, correo: str, mensaje: str):
+def comando_agregar(nombre: str, correo: str, mensaje: str, telefono: str = "", profesion: str = ""):
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO sugerencias (nombre, correo, mensaje) VALUES (?, ?, ?)",
-        (nombre, correo, mensaje)
+        "INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje) VALUES (?, ?, ?, ?, ?)",
+        (nombre, correo, telefono, profesion, mensaje)
     )
     conn.commit()
     nuevo_id = cur.lastrowid
@@ -134,9 +140,11 @@ def menu_interactivo():
         elif opcion == "3":
             nom = input("Tu nombre: ").strip()
             cor = input("Tu correo: ").strip()
+            tel = input("Tu teléfono (con indicativo, ej. +57 300 412 8890): ").strip()
+            prof = input("Tu profesión: ").strip()
             men = input("Tu sugerencia: ").strip()
-            if nom and cor and men:
-                comando_agregar(nom, cor, men)
+            if nom and cor and tel and prof and men:
+                comando_agregar(nom, cor, men, tel, prof)
             else:
                 print("⚠️ Todos los campos son requeridos.")
         elif opcion == "4":
@@ -164,7 +172,7 @@ def main():
     parser.add_argument("--menu", action="store_true", help="Iniciar menú interactivo en terminal")
     parser.add_argument("--clasificar", type=str, help="Clasificar un residuo")
     parser.add_argument("--listar", action="store_true", help="Listar sugerencias de la base de datos")
-    parser.add_argument("--agregar", nargs=3, metavar=("NOMBRE", "CORREO", "MENSAJE"), help="Agregar sugerencia")
+    parser.add_argument("--agregar", nargs="+", metavar=("ARG",), help="Agregar sugerencia: NOMBRE CORREO TELEFONO PROFESION MENSAJE (o 3 args)")
     parser.add_argument("--estadisticas", action="store_true", help="Ver estadísticas de la base de datos")
     parser.add_argument("--calculadora", nargs=2, metavar=("KILOS", "TIPO"), help="Calcular ahorro ecológico")
     parser.add_argument("--exportar-json", action="store_true", help="Exportar datos a JSON")
@@ -184,7 +192,12 @@ def main():
     if args.listar:
         comando_listar()
     if args.agregar:
-        comando_agregar(args.agregar[0], args.agregar[1], args.agregar[2])
+        if len(args.agregar) >= 5:
+            comando_agregar(args.agregar[0], args.agregar[1], args.agregar[4], args.agregar[2], args.agregar[3])
+        elif len(args.agregar) == 3:
+            comando_agregar(args.agregar[0], args.agregar[1], args.agregar[2])
+        else:
+            print("⚠️ Uso: --agregar NOMBRE CORREO TELEFONO PROFESION MENSAJE")
     if args.estadisticas:
         comando_estadisticas()
     if args.calculadora:

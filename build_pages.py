@@ -52,10 +52,20 @@ def init_sqlite_database():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nombre TEXT NOT NULL,
             correo TEXT NOT NULL,
+            telefono TEXT NOT NULL DEFAULT '',
+            profesion TEXT NOT NULL DEFAULT '',
             mensaje TEXT NOT NULL,
             fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    # Migración segura para bases de datos SQLite existentes
+    cur.execute("PRAGMA table_info(sugerencias)")
+    columnas = {row[1] for row in cur.fetchall()}
+    if "telefono" not in columnas:
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN telefono TEXT NOT NULL DEFAULT ''")
+    if "profesion" not in columnas:
+        cur.execute("ALTER TABLE sugerencias ADD COLUMN profesion TEXT NOT NULL DEFAULT ''")
     
     # Tabla administradores
     cur.execute("""
@@ -76,16 +86,25 @@ def init_sqlite_database():
     # Sugerencias iniciales si la tabla está vacía
     cur.execute("SELECT count(*) FROM sugerencias")
     count = cur.fetchone()[0]
+    sugerencias_iniciales = [
+        ("María Gómez", "maria.gomez@eco.co", "+57 300 412 8890", "Ingeniera Ambiental", "Instalar puntos limpios de pilas y bombillos posconsumo en los parques."),
+        ("Carlos Rojas", "carlos.rojas@udea.edu.co", "+57 314 785 2034", "Docente Universitario", "Agregar infografías descargables para las zonas comunes de conjuntos residenciales."),
+        ("Valentina Castro", "valen.castro@gmail.com", "+57 321 904 5512", "Diseñadora Gráfica", "Talleres comunitarios de compostaje para aprovechar la caneca verde.")
+    ]
     if count == 0:
-        sugerencias_iniciales = [
-            ("María Gómez", "maria.gomez@eco.co", "Instalar puntos limpios de pilas y bombillos posconsumo en los parques."),
-            ("Carlos Rojas", "carlos.rojas@udea.edu.co", "Agregar infografías descargables para las zonas comunes de conjuntos residenciales."),
-            ("Valentina Castro", "valen.castro@gmail.com", "Talleres comunitarios de compostaje para aprovechar la caneca verde.")
-        ]
         cur.executemany("""
-            INSERT INTO sugerencias (nombre, correo, mensaje)
-            VALUES (?, ?, ?)
+            INSERT INTO sugerencias (nombre, correo, telefono, profesion, mensaje)
+            VALUES (?, ?, ?, ?, ?)
         """, sugerencias_iniciales)
+    else:
+        # Actualizar registros semilla iniciales si quedaron sin telefono o profesion tras migración
+        for nom, cor, tel, prof, _ in sugerencias_iniciales:
+            cur.execute("""
+                UPDATE sugerencias
+                SET telefono = CASE WHEN COALESCE(telefono, '') = '' THEN ? ELSE telefono END,
+                    profesion = CASE WHEN COALESCE(profesion, '') = '' THEN ? ELSE profesion END
+                WHERE correo = ?
+            """, (tel, prof, cor))
     
     conn.commit()
     conn.close()

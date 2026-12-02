@@ -1,6 +1,6 @@
 # 🌿 EcoGuía3R · Informe de Gestión y Lógica Ambiental
 > Generado automáticamente por `report_generator.py` con Python 3.
-> Fecha de corte: 2026-10-10 00:41:45
+> Fecha de corte: 2026-12-02 01:59:18
 
 ## 📌 Resumen Ejecutivo
 - **Total sugerencias recibidas:** 3
