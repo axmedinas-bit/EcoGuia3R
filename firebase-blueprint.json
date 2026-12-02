@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "Sugerencia": {
+      "title": "Sugerencia",
+      "description": "Registro global del Buzón Ciudadano con soporte flexible para datos libres o sucios",
+      "type": "object",
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "description": "Nombre del remitente (texto libre, permite vacío o espacios)",
+          "maxLength": 500
+        },
+        "correo": {
+          "type": "string",
+          "description": "Correo electrónico o contacto libre",
+          "maxLength": 500
+        },
+        "telefono": {
+          "type": "string",
+          "description": "Teléfono con o sin indicativo de país (texto libre)",
+          "maxLength": 500
+        },
+        "profesion": {
+          "type": "string",
+          "description": "Profesión u ocupación (texto libre)",
+          "maxLength": 500
+        },
+        "mensaje": {
+          "type": "string",
+          "description": "Propuesta o comentario ciudadano",
+          "maxLength": 5000
+        },
+        "fecha": {
+          "type": "string",
+          "description": "Fecha legible de registro",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal del servidor al crear el documento"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal del servidor en la última actualización"
+        }
+      },
+      "required": [
+        "nombre",
+        "correo",
+        "telefono",
+        "profesion",
+        "mensaje",
+        "fecha",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administrador autorizado por UID de Firebase Auth",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "AdminEmailInvite": {
+      "title": "AdminEmailInvite",
+      "description": "Lista blanca global de correos autorizados para acceder al Panel de Administrador",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320
+        },
+        "nombre": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "nombre", "addedBy", "createdAt"]
+    },
+    "MetadataStats": {
+      "title": "MetadataStats",
+      "description": "Resumen público sin PII con el total global de sugerencias y estado de inicialización",
+      "type": "object",
+      "properties": {
+        "totalSugerencias": {
+          "type": "integer"
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["totalSugerencias", "seeded", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/sugerencias/{sugerenciaId}": {
+      "schema": {
+        "$ref": "#/entities/Sugerencia"
+      },
+      "description": "Colección global centralizada del Buzón Ciudadano sin filtros por dispositivo o sesión"
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Registro de administradores activos identificados por UID"
+    },
+    "/admin_emails/{adminEmail}": {
+      "schema": {
+        "$ref": "#/entities/AdminEmailInvite"
+      },
+      "description": "Correos electrónicos autorizados para administrar el sistema desde cualquier dispositivo"
+    },
+    "/metadata/{docId}": {
+      "schema": {
+        "$ref": "#/entities/MetadataStats"
+      },
+      "description": "Conteo global público sin datos personales (PII) para sincronizar el contador en la vista pública"
+    }
+  }
+}

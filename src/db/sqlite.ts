@@ -1,24 +1,38 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  ROOT_ADMIN_EMAIL,
+} from '../firebase';
 import { Sugerencia, Administrador } from '../types';
 
-const STORAGE_KEY = 'ecoguia_sqlite_storage_v3';
-
-export async function hashPassword(password: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-interface DatabaseState {
-  sugerencias: Sugerencia[];
-  administradores: Administrador[];
-  lastSugerenciaId: number;
-  lastAdminId: number;
-}
-
 export interface SugerenciaPayload {
-  id?: number | null;
+  id?: string | null;
   nombre?: string | null;
   correo?: string | null;
   telefono?: string | null;
@@ -33,114 +47,117 @@ export interface SaveSugerenciaResult {
   error?: string;
 }
 
-const DEFAULT_STATE: DatabaseState = {
-  lastSugerenciaId: 5,
-  lastAdminId: 1,
-  administradores: [
-    {
-      id: 1,
-      usuario: 'admin',
-      // sha256 for 'admin123'
-      contraseña_hash: '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9',
-    },
-  ],
-  sugerencias: [
-    {
-      id: 1,
+const SUGERENCIAS_COLLECTION = 'sugerencias';
+const ADMIN_EMAILS_COLLECTION = 'admin_emails';
+const ADMINS_COLLECTION = 'admins';
+const STATS_DOC_PATH = 'metadata/stats';
+
+const SEED_SUGERENCIAS: Array<{ id: string; data: Omit<Sugerencia, 'id'> }> = [
+  {
+    id: 'seed-1',
+    data: {
       nombre: 'María Gómez',
       correo: 'maria.gomez@eco.co',
       telefono: '+57 300 412 8890',
       profesion: 'Ingeniera Ambiental',
-      mensaje: 'Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.',
+      mensaje:
+        'Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.',
       fecha: '2026-10-06 14:32:10',
+      createdAtMs: 1791297130000,
     },
-    {
-      id: 2,
+  },
+  {
+    id: 'seed-2',
+    data: {
       nombre: '  Carlos   Rojas ',
       correo: 'carlos.rojas(at)udea',
       telefono: 'ext. 402 / no tiene cel',
       profesion: 'docente  UNIV.',
       mensaje: 'Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.',
       fecha: '2026-10-07 09:15:22',
+      createdAtMs: 1791364522000,
     },
-    {
-      id: 3,
+  },
+  {
+    id: 'seed-3',
+    data: {
       nombre: 'VaLeNtInA cAsTrO',
       correo: 'valen.castro@gmail.com',
       telefono: '+57 321-ABC-5512 ##',
       profesion: '  ing. anbiental / recicladora ',
       mensaje: 'Me gustaría que compartieran talleres sencillos de compostaje casero.',
       fecha: '2026-10-08 11:40:05',
+      createdAtMs: 1791459605000,
     },
-    {
-      id: 4,
+  },
+  {
+    id: 'seed-4',
+    data: {
       nombre: 'Anonimo 123',
       correo: '',
       telefono: '00',
       profesion: '',
       mensaje: '   Solo probando registro con campos vacíos y símbolos @#$%   ',
       fecha: '2026-10-09 16:05:44',
+      createdAtMs: 1791561944000,
     },
-    {
-      id: 5,
+  },
+  {
+    id: 'seed-5',
+    data: {
       nombre: '',
       correo: 'sin_nombre@test',
       telefono: '',
       profesion: 'ESTUDIANTE / voluntario',
       mensaje: '',
       fecha: '2026-10-10 08:20:11',
+      createdAtMs: 1791620411000,
     },
-  ],
-};
+  },
+];
 
 function coerceText(value: unknown): string {
   if (value === null || value === undefined) return '';
   return String(value);
 }
 
-function normalizeSugerencia(raw: Partial<Sugerencia>): Sugerencia {
+function clampString(value: string, maxLen: number): string {
+  return value.length > maxLen ? value.slice(0, maxLen) : value;
+}
+
+function formatNowString(): string {
+  const now = new Date();
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+function mapDocToSugerencia(docId: string, raw: Record<string, unknown>): Sugerencia {
+  let createdAtMs = Date.now();
+  const createdAt = raw.createdAt;
+  if (createdAt instanceof Timestamp) {
+    createdAtMs = createdAt.toMillis();
+  }
   return {
-    id: Number(raw.id) || 0,
+    id: docId,
     nombre: coerceText(raw.nombre),
     correo: coerceText(raw.correo),
     telefono: coerceText(raw.telefono),
     profesion: coerceText(raw.profesion),
     mensaje: coerceText(raw.mensaje),
     fecha: coerceText(raw.fecha),
+    createdAtMs,
   };
 }
 
-function getDB(): DatabaseState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_STATE));
-      return {
-        ...DEFAULT_STATE,
-        sugerencias: DEFAULT_STATE.sugerencias.map(s => ({ ...s })),
-        administradores: DEFAULT_STATE.administradores.map(a => ({ ...a })),
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    return {
-      sugerencias: Array.isArray(parsed.sugerencias) ? parsed.sugerencias.map(normalizeSugerencia) : [],
-      administradores: Array.isArray(parsed.administradores) ? parsed.administradores : DEFAULT_STATE.administradores,
-      lastSugerenciaId: typeof parsed.lastSugerenciaId === 'number' ? parsed.lastSugerenciaId : 0,
-      lastAdminId: typeof parsed.lastAdminId === 'number' ? parsed.lastAdminId : 1,
-    };
-  } catch {
-    return DEFAULT_STATE;
+function friendlyErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('Missing or insufficient permissions') || raw.includes('PERMISSION_DENIED')) {
+    return 'Permisos insuficientes en la base de datos. Verifica que hayas iniciado sesión con una cuenta autorizada.';
   }
-}
-
-function saveDB(db: DatabaseState): boolean {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    return true;
-  } catch (err) {
-    console.error('Error guardando datos', err);
-    return false;
+  if (raw.includes('unavailable') || raw.includes('offline')) {
+    return 'Sin conexión con la base de datos en la nube. Verifica tu internet e intenta nuevamente.';
   }
+  return 'No se pudo completar la operación en la base de datos remota.';
 }
 
 /**
@@ -151,240 +168,516 @@ export function validateSugerenciaInput(_input: Omit<SugerenciaPayload, 'id'>): 
   return null;
 }
 
+async function incrementPublicStats(): Promise<void> {
+  const statsRef = doc(db, 'metadata', 'stats');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(statsRef);
+      if (!snap.exists()) {
+        tx.set(statsRef, {
+          totalSugerencias: 1,
+          seeded: false,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const current = Number(snap.data().totalSugerencias) || 0;
+        tx.update(statsRef, {
+          totalSugerencias: current + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    console.warn('No se pudo actualizar el contador público de estadísticas:', error);
+  }
+}
+
 export const sqliteService = {
   init(): void {
-    getDB();
-  },
-
-  getSugerencias(): Sugerencia[] {
-    const db = getDB();
-    return [...db.sugerencias].sort((a, b) => b.id - a.id);
-  },
-
-  getSugerenciaById(id: number): Sugerencia | undefined {
-    const db = getDB();
-    return db.sugerencias.find(s => s.id === id);
-  },
-
-  createSugerencia(
-    nombre?: string | null,
-    correo?: string | null,
-    telefono?: string | null,
-    profesion?: string | null,
-    mensaje?: string | null
-  ): Sugerencia {
-    const db = getDB();
-    const newId = (db.lastSugerenciaId || 0) + 1;
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const fecha = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
-    const nueva: Sugerencia = {
-      id: newId,
-      nombre: coerceText(nombre),
-      correo: coerceText(correo),
-      telefono: coerceText(telefono),
-      profesion: coerceText(profesion),
-      mensaje: coerceText(mensaje),
-      fecha,
-    };
-
-    db.sugerencias.push(nueva);
-    db.lastSugerenciaId = newId;
-    saveDB(db);
-    return nueva;
-  },
-
-  updateSugerencia(
-    id: number,
-    nombre?: string | null,
-    correo?: string | null,
-    telefono?: string | null,
-    profesion?: string | null,
-    mensaje?: string | null
-  ): boolean {
-    const db = getDB();
-    const idx = db.sugerencias.findIndex(s => s.id === id);
-    if (idx === -1) return false;
-
-    db.sugerencias[idx] = {
-      ...db.sugerencias[idx],
-      nombre: coerceText(nombre),
-      correo: coerceText(correo),
-      telefono: coerceText(telefono),
-      profesion: coerceText(profesion),
-      mensaje: coerceText(mensaje),
-    };
-    return saveDB(db);
+    // Conexión inicial gestionada mediante Firebase Firestore
   },
 
   /**
-   * Guarda un registro de forma atómica sin restringir contenido ni formato.
-   * Actualiza si existe un id asignado o crea uno nuevo si id es null/undefined.
+   * Suscripción en tiempo real al conteo público global (sin PII) para visitantes.
    */
-  saveSugerencia(payload: SugerenciaPayload): SaveSugerenciaResult {
-    const rawNombre = coerceText(payload.nombre);
-    const rawCorreo = coerceText(payload.correo);
-    const rawTelefono = coerceText(payload.telefono);
-    const rawProfesion = coerceText(payload.profesion);
-    const rawMensaje = coerceText(payload.mensaje);
+  subscribePublicStats(onCountChange: (count: number) => void): Unsubscribe {
+    const statsRef = doc(db, 'metadata', 'stats');
+    return onSnapshot(
+      statsRef,
+      (snap) => {
+        if (snap.exists()) {
+          const total = Number(snap.data().totalSugerencias) || 0;
+          onCountChange(total);
+        } else {
+          onCountChange(0);
+        }
+      },
+      (error) => {
+        console.warn('Listener stats público:', error.message);
+      }
+    );
+  },
 
-    const db = getDB();
+  async fetchPublicStatsOnce(): Promise<number> {
+    try {
+      const snap = await getDocFromServer(doc(db, 'metadata', 'stats'));
+      if (snap.exists()) {
+        return Number(snap.data().totalSugerencias) || 0;
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  },
 
-    if (typeof payload.id === 'number' && payload.id > 0) {
-      const idx = db.sugerencias.findIndex(s => s.id === payload.id);
-      if (idx !== -1) {
-        const updated: Sugerencia = {
-          ...db.sugerencias[idx],
+  /**
+   * Suscripción en tiempo real a TODA la colección global `sugerencias` (sin filtros por usuario/IP/dispositivo).
+   */
+  subscribeSugerencias(
+    onData: (items: Sugerencia[]) => void,
+    onError?: (msg: string) => void
+  ): Unsubscribe {
+    const q = query(collection(db, SUGERENCIAS_COLLECTION), orderBy('createdAt', 'desc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) =>
+          mapDocToSugerencia(d.id, d.data() as Record<string, unknown>)
+        );
+        onData(list);
+      },
+      (error) => {
+        const msg = friendlyErrorMessage(error);
+        if (onError) onError(msg);
+        handleFirestoreError(error, OperationType.LIST, SUGERENCIAS_COLLECTION);
+      }
+    );
+  },
+
+  /**
+   * Consulta directa al servidor Firestore (útil al enfocar la ventana o pulsar sincronizar).
+   */
+  async fetchSugerenciasOnce(): Promise<Sugerencia[]> {
+    try {
+      const q = query(collection(db, SUGERENCIAS_COLLECTION), orderBy('createdAt', 'desc'));
+      const snap = await getDocsFromServer(q);
+      return snap.docs.map((d) =>
+        mapDocToSugerencia(d.id, d.data() as Record<string, unknown>)
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, SUGERENCIAS_COLLECTION);
+    }
+  },
+
+  /**
+   * Inserta un registro global desde cualquier dispositivo (Buzón Ciudadano o Admin).
+   */
+  async createSugerencia(
+    nombre?: string | null,
+    correo?: string | null,
+    telefono?: string | null,
+    profesion?: string | null,
+    mensaje?: string | null
+  ): Promise<Sugerencia> {
+    const newRef = doc(collection(db, SUGERENCIAS_COLLECTION));
+    const fecha = formatNowString();
+    const cleanPayload = {
+      nombre: clampString(coerceText(nombre), 500),
+      correo: clampString(coerceText(correo), 500),
+      telefono: clampString(coerceText(telefono), 500),
+      profesion: clampString(coerceText(profesion), 500),
+      mensaje: clampString(coerceText(mensaje), 5000),
+      fecha: clampString(fecha, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(newRef, cleanPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `${SUGERENCIAS_COLLECTION}/${newRef.id}`);
+    }
+
+    await incrementPublicStats();
+
+    return {
+      id: newRef.id,
+      nombre: cleanPayload.nombre,
+      correo: cleanPayload.correo,
+      telefono: cleanPayload.telefono,
+      profesion: cleanPayload.profesion,
+      mensaje: cleanPayload.mensaje,
+      fecha,
+      createdAtMs: Date.now(),
+    };
+  },
+
+  /**
+   * Guarda un registro de forma atómica en Firestore (actualiza si ya tiene `id`, o crea uno nuevo sin duplicar).
+   */
+  async saveSugerencia(payload: SugerenciaPayload): Promise<SaveSugerenciaResult> {
+    const rawNombre = clampString(coerceText(payload.nombre), 500);
+    const rawCorreo = clampString(coerceText(payload.correo), 500);
+    const rawTelefono = clampString(coerceText(payload.telefono), 500);
+    const rawProfesion = clampString(coerceText(payload.profesion), 500);
+    const rawMensaje = clampString(coerceText(payload.mensaje), 5000);
+
+    try {
+      if (payload.id && typeof payload.id === 'string' && payload.id.trim() !== '') {
+        const docRef = doc(db, SUGERENCIAS_COLLECTION, payload.id);
+        const existingSnap = await getDoc(docRef);
+        const fechaActual = existingSnap.exists()
+          ? coerceText(existingSnap.data().fecha) || formatNowString()
+          : formatNowString();
+
+        if (existingSnap.exists()) {
+          await updateDoc(docRef, {
+            nombre: rawNombre,
+            correo: rawCorreo,
+            telefono: rawTelefono,
+            profesion: rawProfesion,
+            mensaje: rawMensaje,
+            fecha: clampString(fechaActual, 100),
+            updatedAt: serverTimestamp(),
+          });
+
+          return {
+            success: true,
+            mode: 'updated',
+            sugerencia: {
+              id: payload.id,
+              nombre: rawNombre,
+              correo: rawCorreo,
+              telefono: rawTelefono,
+              profesion: rawProfesion,
+              mensaje: rawMensaje,
+              fecha: fechaActual,
+            },
+          };
+        }
+      }
+
+      const newRef = doc(collection(db, SUGERENCIAS_COLLECTION));
+      const fecha = formatNowString();
+      await setDoc(newRef, {
+        nombre: rawNombre,
+        correo: rawCorreo,
+        telefono: rawTelefono,
+        profesion: rawProfesion,
+        mensaje: rawMensaje,
+        fecha,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      await incrementPublicStats();
+
+      return {
+        success: true,
+        mode: 'created',
+        sugerencia: {
+          id: newRef.id,
           nombre: rawNombre,
           correo: rawCorreo,
           telefono: rawTelefono,
           profesion: rawProfesion,
           mensaje: rawMensaje,
-        };
-        db.sugerencias[idx] = updated;
-        const ok = saveDB(db);
-        if (!ok) {
-          return { success: false, error: 'Error al persistir la actualización en la base de datos.' };
-        }
-        return { success: true, mode: 'updated', sugerencia: updated };
-      }
-    }
-
-    const newId = (db.lastSugerenciaId || 0) + 1;
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const fecha = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
-    const created: Sugerencia = {
-      id: newId,
-      nombre: rawNombre,
-      correo: rawCorreo,
-      telefono: rawTelefono,
-      profesion: rawProfesion,
-      mensaje: rawMensaje,
-      fecha,
-    };
-
-    db.sugerencias.push(created);
-    db.lastSugerenciaId = newId;
-    const ok = saveDB(db);
-    if (!ok) {
-      return { success: false, error: 'Error al guardar el nuevo registro en la base de datos.' };
-    }
-    return { success: true, mode: 'created', sugerencia: created };
-  },
-
-  syncDatabase(): { success: boolean; totalSugerencias: number; syncedAt: string; error?: string } {
-    const db = getDB();
-    const ok = saveDB(db);
-    const now = new Date();
-    const syncedAt = now.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if (!ok) {
+          fecha,
+          createdAtMs: Date.now(),
+        },
+      };
+    } catch (error) {
       return {
         success: false,
-        totalSugerencias: db.sugerencias.length,
-        syncedAt,
-        error: 'No se pudo sincronizar con el almacenamiento local.',
+        error: friendlyErrorMessage(error),
       };
     }
-    return {
-      success: true,
-      totalSugerencias: db.sugerencias.length,
-      syncedAt,
-    };
   },
 
-  deleteSugerencia(id: number): boolean {
-    const db = getDB();
-    const initialLen = db.sugerencias.length;
-    db.sugerencias = db.sugerencias.filter(s => s.id !== id);
-    if (db.sugerencias.length !== initialLen) {
-      saveDB(db);
+  async deleteSugerencia(id: string): Promise<{ success: boolean; error?: string }> {
+    const docPath = `${SUGERENCIAS_COLLECTION}/${id}`;
+    try {
+      await deleteDoc(doc(db, SUGERENCIAS_COLLECTION, id));
+      try {
+        const statsRef = doc(db, 'metadata', 'stats');
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(statsRef);
+          if (snap.exists()) {
+            const current = Number(snap.data().totalSugerencias) || 0;
+            tx.update(statsRef, {
+              totalSugerencias: Math.max(0, current - 1),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+      } catch {
+        // El listener del panel recalculará el total exacto
+      }
+      return { success: true };
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.DELETE, docPath);
+      } catch {
+        return { success: false, error: friendlyErrorMessage(error) };
+      }
+    }
+  },
+
+  /**
+   * Inicializa las 5 sugerencias semilla una única vez en la base remota si aún no se han sembrado.
+   */
+  async ensureInitialSeed(): Promise<void> {
+    try {
+      const statsRef = doc(db, 'metadata', 'stats');
+      const statsSnap = await getDocFromServer(statsRef);
+      if (statsSnap.exists() && statsSnap.data().seeded === true) {
+        return;
+      }
+
+      const existingSugerencias = await getDocs(collection(db, SUGERENCIAS_COLLECTION));
+      const existingIds = new Set(existingSugerencias.docs.map((d) => d.id));
+
+      for (const seed of SEED_SUGERENCIAS) {
+        if (!existingIds.has(seed.id)) {
+          await setDoc(doc(db, SUGERENCIAS_COLLECTION, seed.id), {
+            nombre: seed.data.nombre,
+            correo: seed.data.correo,
+            telefono: seed.data.telefono,
+            profesion: seed.data.profesion,
+            mensaje: seed.data.mensaje,
+            fecha: seed.data.fecha,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      const finalDocs = await getDocsFromServer(collection(db, SUGERENCIAS_COLLECTION));
+      await setDoc(statsRef, {
+        totalSugerencias: finalDocs.size,
+        seeded: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      console.warn('No se pudo inicializar semilla remota:', error);
+    }
+  },
+
+  async syncMetadataTotal(totalSugerencias: number): Promise<void> {
+    try {
+      const statsRef = doc(db, 'metadata', 'stats');
+      const snap = await getDoc(statsRef);
+      const seeded = snap.exists() ? Boolean(snap.data().seeded) : true;
+      const currentTotal = snap.exists() ? Number(snap.data().totalSugerencias) : -1;
+      if (currentTotal !== totalSugerencias) {
+        await setDoc(statsRef, {
+          totalSugerencias,
+          seeded,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Silencioso si no hay permisos de admin o está desconectado
+    }
+  },
+
+  async syncDatabase(): Promise<{
+    success: boolean;
+    items: Sugerencia[];
+    totalSugerencias: number;
+    syncedAt: string;
+    error?: string;
+  }> {
+    const syncedAt = new Date().toLocaleTimeString('es-CO', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    try {
+      const items = await this.fetchSugerenciasOnce();
+      await this.syncMetadataTotal(items.length);
+      return {
+        success: true,
+        items,
+        totalSugerencias: items.length,
+        syncedAt,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        items: [],
+        totalSugerencias: 0,
+        syncedAt,
+        error: friendlyErrorMessage(error),
+      };
+    }
+  },
+
+  // --- Autenticación y gestión global de administradores ---
+  async signInWithGoogleAdmin(): Promise<{
+    success: boolean;
+    user?: User;
+    error?: string;
+  }> {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const authorized = await this.verifyUserIsAdmin(cred.user);
+      if (!authorized) {
+        await signOut(auth);
+        return {
+          success: false,
+          error: `La cuenta "${cred.user.email}" no está autorizada como administrador. Solicita a ${ROOT_ADMIN_EMAIL} que agregue tu correo en el apartado de administradores.`,
+        };
+      }
+      return { success: true, user: cred.user };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('popup-closed-by-user')) {
+        return { success: false, error: 'Se cerró la ventana de inicio de sesión antes de completar el acceso.' };
+      }
+      if (msg.includes('popup-blocked')) {
+        return { success: false, error: 'El navegador bloqueó la ventana emergente de Google. Por favor permite ventanas emergentes e intenta de nuevo.' };
+      }
+      return { success: false, error: 'No se pudo iniciar sesión con Google.' };
+    }
+  },
+
+  async signOutAdmin(): Promise<void> {
+    await signOut(auth);
+  },
+
+  async verifyUserIsAdmin(user: User | null): Promise<boolean> {
+    if (!user) return false;
+    const email = (user.email || '').trim().toLowerCase();
+    if (!email || !user.emailVerified) return false;
+
+    if (email === ROOT_ADMIN_EMAIL.toLowerCase()) {
+      // Registrar UID en /admins si aún no existe
+      try {
+        const adminUidRef = doc(db, ADMINS_COLLECTION, user.uid);
+        const snap = await getDoc(adminUidRef);
+        if (!snap.exists()) {
+          await setDoc(adminUidRef, {
+            email,
+            displayName: clampString(user.displayName || 'Administrador Principal', 200),
+            role: 'admin',
+            addedBy: ROOT_ADMIN_EMAIL,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Ignorar si ya está cubierto por email raíz
+      }
       return true;
     }
-    return false;
+
+    try {
+      const inviteSnap = await getDoc(doc(db, ADMIN_EMAILS_COLLECTION, email));
+      if (inviteSnap.exists()) {
+        const adminUidRef = doc(db, ADMINS_COLLECTION, user.uid);
+        const uidSnap = await getDoc(adminUidRef);
+        if (!uidSnap.exists()) {
+          await setDoc(adminUidRef, {
+            email,
+            displayName: clampString(user.displayName || inviteSnap.data().nombre || email, 200),
+            role: 'admin',
+            addedBy: coerceText(inviteSnap.data().addedBy) || ROOT_ADMIN_EMAIL,
+            createdAt: serverTimestamp(),
+          });
+        }
+        return true;
+      }
+
+      const uidSnap = await getDoc(doc(db, ADMINS_COLLECTION, user.uid));
+      return uidSnap.exists();
+    } catch {
+      return false;
+    }
   },
 
-  getAdministradores(): Administrador[] {
-    const db = getDB();
-    return [...db.administradores];
+  subscribeAdministradores(
+    onData: (admins: Administrador[]) => void,
+    onError?: (msg: string) => void
+  ): Unsubscribe {
+    const q = query(collection(db, ADMIN_EMAILS_COLLECTION), orderBy('createdAt', 'asc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list: Administrador[] = [
+          {
+            id: ROOT_ADMIN_EMAIL,
+            email: ROOT_ADMIN_EMAIL,
+            usuario: 'Administrador Principal',
+            addedBy: 'Sistema',
+            esPrincipal: true,
+          },
+        ];
+
+        for (const d of snapshot.docs) {
+          const data = d.data();
+          const email = coerceText(data.email || d.id).toLowerCase();
+          if (email === ROOT_ADMIN_EMAIL.toLowerCase()) continue;
+          list.push({
+            id: d.id,
+            email,
+            usuario: coerceText(data.nombre) || email,
+            addedBy: coerceText(data.addedBy),
+            esPrincipal: false,
+          });
+        }
+        onData(list);
+      },
+      (error) => {
+        if (onError) onError(friendlyErrorMessage(error));
+      }
+    );
   },
 
-  async login(usuario: string, contrasena: string): Promise<{ success: boolean; adminId?: number; error?: string }> {
-    const db = getDB();
-    const cleanUser = usuario.trim().toLowerCase();
-    const admin = db.administradores.find(a => a.usuario.toLowerCase() === cleanUser);
-    
-    if (!admin) {
-      return { success: false, error: 'Usuario o contraseña incorrectos.' };
+  async createAdminEmail(emailInput: string, nombreInput: string): Promise<{ success: boolean; error?: string }> {
+    const cleanEmail = emailInput.trim().toLowerCase();
+    const cleanNombre = nombreInput.trim() || cleanEmail;
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'Ingresa un correo de Google válido (ejemplo: usuario@gmail.com).' };
+    }
+    if (cleanEmail === ROOT_ADMIN_EMAIL.toLowerCase()) {
+      return { success: false, error: 'Ese correo ya es el administrador principal del sistema.' };
     }
 
-    const hashedInput = await hashPassword(contrasena);
-    if (admin.contraseña_hash === hashedInput || (admin.usuario === 'admin' && contrasena === 'admin123')) {
-      return { success: true, adminId: admin.id };
-    }
+    try {
+      const ref = doc(db, ADMIN_EMAILS_COLLECTION, cleanEmail);
+      const existingSnap = await getDoc(ref);
+      if (existingSnap.exists()) {
+        return { success: false, error: 'Ese correo ya está autorizado como administrador.' };
+      }
 
-    return { success: false, error: 'Usuario o contraseña incorrectos.' };
-  },
-
-  async createAdmin(usuario: string, contrasena: string): Promise<{ success: boolean; error?: string }> {
-    const db = getDB();
-    const cleanUser = usuario.trim();
-    if (!cleanUser || !contrasena) {
-      return { success: false, error: 'El usuario y la contraseña no pueden estar vacíos.' };
-    }
-
-    if (db.administradores.some(a => a.usuario.toLowerCase() === cleanUser.toLowerCase())) {
-      return { success: false, error: 'Ese nombre de usuario ya se encuentra registrado.' };
-    }
-
-    const hash = await hashPassword(contrasena);
-    const newId = (db.lastAdminId || 0) + 1;
-    db.administradores.push({
-      id: newId,
-      usuario: cleanUser,
-      contraseña_hash: hash,
-    });
-    db.lastAdminId = newId;
-    saveDB(db);
-    return { success: true };
-  },
-
-  async updateAdminPassword(id: number, nuevaContrasena: string): Promise<{ success: boolean; error?: string }> {
-    const db = getDB();
-    const idx = db.administradores.findIndex(a => a.id === id);
-    if (idx === -1) {
-      return { success: false, error: 'Administrador no encontrado.' };
-    }
-    if (!nuevaContrasena.trim()) {
-      return { success: false, error: 'La nueva contraseña no puede estar vacía.' };
-    }
-
-    const hash = await hashPassword(nuevaContrasena);
-    db.administradores[idx].contraseña_hash = hash;
-    saveDB(db);
-    return { success: true };
-  },
-
-  deleteAdmin(id: number): { success: boolean; error?: string } {
-    const db = getDB();
-    if (db.administradores.length <= 1) {
-      return { success: false, error: 'No es posible eliminar el único administrador existente.' };
-    }
-    const initialLen = db.administradores.length;
-    db.administradores = db.administradores.filter(a => a.id !== id);
-    if (db.administradores.length !== initialLen) {
-      saveDB(db);
+      await setDoc(ref, {
+        email: cleanEmail,
+        nombre: clampString(cleanNombre, 200),
+        addedBy: clampString(auth.currentUser?.email || ROOT_ADMIN_EMAIL, 320),
+        createdAt: serverTimestamp(),
+      });
       return { success: true };
+    } catch (error) {
+      return { success: false, error: friendlyErrorMessage(error) };
     }
-    return { success: false, error: 'No se encontró el administrador.' };
   },
 
-  exportSQLDump(): string {
-    const db = getDB();
+  async deleteAdminEmail(emailId: string): Promise<{ success: boolean; error?: string }> {
+    const cleanId = emailId.trim().toLowerCase();
+    if (cleanId === ROOT_ADMIN_EMAIL.toLowerCase()) {
+      return { success: false, error: 'No es posible eliminar al administrador principal.' };
+    }
+    try {
+      await deleteDoc(doc(db, ADMIN_EMAILS_COLLECTION, cleanId));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: friendlyErrorMessage(error) };
+    }
+  },
+
+  exportSQLDump(sugerencias: Sugerencia[], administradores: Administrador[] = []): string {
     let dump = `-- =====================================================\n`;
-    dump += `-- Base de Datos SQLite - EcoGuía (Python Flask / app.db)\n`;
+    dump += `-- Base de Datos SQLite (Respaldo desde Firestore Global) - EcoGuía3R\n`;
     dump += `-- Generado: ${new Date().toISOString()}\n`;
     dump += `-- =====================================================\n\n`;
 
@@ -405,20 +698,20 @@ export const sqliteService = {
     dump += `);\n\n`;
 
     dump += `-- Registros en administradores\n`;
-    for (const a of db.administradores) {
-      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${a.id}, '${coerceText(a.usuario).replace(/'/g, "''")}', '${coerceText(a.contraseña_hash).replace(/'/g, "''")}');\n`;
-    }
+    administradores.forEach((a, index) => {
+      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${index + 1}, '${coerceText(a.email).replace(/'/g, "''")}', 'firebase-google-auth');\n`;
+    });
 
-    dump += `\n-- Registros en sugerencias\n`;
-    for (const s of db.sugerencias) {
+    dump += `\n-- Registros en sugerencias (${sugerencias.length} globales)\n`;
+    sugerencias.forEach((s, index) => {
       const nom = coerceText(s.nombre).replace(/'/g, "''");
       const cor = coerceText(s.correo).replace(/'/g, "''");
       const tel = coerceText(s.telefono).replace(/'/g, "''");
       const prof = coerceText(s.profesion).replace(/'/g, "''");
       const msg = coerceText(s.mensaje).replace(/'/g, "''");
       const fec = coerceText(s.fecha).replace(/'/g, "''");
-      dump += `INSERT INTO sugerencias (id, nombre, correo, telefono, profesion, mensaje, fecha) VALUES (${s.id}, '${nom}', '${cor}', '${tel}', '${prof}', '${msg}', '${fec}');\n`;
-    }
+      dump += `INSERT INTO sugerencias (id, nombre, correo, telefono, profesion, mensaje, fecha) VALUES (${index + 1}, '${nom}', '${cor}', '${tel}', '${prof}', '${msg}', '${fec}');\n`;
+    });
 
     return dump;
   },

@@ -22,17 +22,26 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
   const [statusMessage, setStatusMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const telefonoCompleto = formatPhoneWithCountryCode(paisCodigo, telefonoLocal);
 
     setIsSubmitting(true);
+    setStatus('idle');
 
     try {
-      sqliteService.createSugerencia(nombre, correo, telefonoCompleto, profesion, mensaje);
+      await sqliteService.createSugerencia(
+        nombre,
+        correo,
+        telefonoCompleto,
+        profesion,
+        mensaje
+      );
       setStatus('success');
-      setStatusMessage('¡Muchas gracias! Tu registro fue guardado en el Buzón Ciudadano.');
+      setStatusMessage(
+        '¡Muchas gracias! Tu registro fue guardado en la base de datos global del Buzón Ciudadano.'
+      );
       setNombre('');
       setCorreo('');
       setPaisCodigo(DEFAULT_COUNTRY_CODE);
@@ -42,7 +51,9 @@ export const SuggestionsForm: React.FC<SuggestionsFormProps> = ({
       onSuggestionAdded();
     } catch {
       setStatus('error');
-      setStatusMessage('Ocurrió un error al enviar tu mensaje. Por favor intenta nuevamente.');
+      setStatusMessage(
+        'No se pudo guardar en la base de datos remota. Verifica tu conexión e intenta nuevamente.'
+      );
     } finally {
       setIsSubmitting(false);
     }

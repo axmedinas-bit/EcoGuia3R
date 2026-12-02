@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 320 && id.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          isVerifiedEmail() && (
+            request.auth.token.email.lower() == 'ximenagamer809@gmail.com' ||
+            exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email.lower()))
+          )
+        )
+      );
+    }
+
+    // --- Validation Blueprints ---
+    // Permite datos sucios/libres (espacios, símbolos, texto en teléfono, campos vacíos)
+    // manteniendo únicamente seguridad de tipos, llaves permitidas y límites máximos de tamaño.
+    function isValidSugerencia(data) {
+      return data.keys().hasAll([
+          'nombre', 'correo', 'telefono', 'profesion', 'mensaje', 'fecha', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'nombre', 'correo', 'telefono', 'profesion', 'mensaje', 'fecha', 'createdAt', 'updatedAt'
+        ]) &&
+        data.nombre is string && data.nombre.size() <= 500 &&
+        data.correo is string && data.correo.size() <= 500 &&
+        data.telefono is string && data.telefono.size() <= 500 &&
+        data.profesion is string && data.profesion.size() <= 500 &&
+        data.mensaje is string && data.mensaje.size() <= 5000 &&
+        data.fecha is string && data.fecha.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 200)) &&
+        data.role == 'admin' &&
+        (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 320)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminEmailInvite(data) {
+      return data.keys().hasAll(['email', 'nombre', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'nombre', 'addedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
+        data.nombre is string && data.nombre.size() <= 200 &&
+        data.addedBy is string && data.addedBy.size() <= 320 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStats(data) {
+      return data.keys().hasAll(['totalSugerencias', 'seeded', 'updatedAt']) &&
+        data.keys().hasOnly(['totalSugerencias', 'seeded', 'updatedAt']) &&
+        data.totalSugerencias is int && data.totalSugerencias >= 0 && data.totalSugerencias <= 1000000 &&
+        data.seeded is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection: sugerencias (Buzón Ciudadano Global) ---
+    match /sugerencias/{sugerenciaId} {
+      // Cualquier dispositivo autorizado (admin) lee todos los registros globales sin filtros
+      allow get: if isValidId(sugerenciaId) && isAdmin();
+      allow list: if isAdmin();
+
+      // Cualquier visitante o administrador puede crear un registro global en Buzón Ciudadano
+      allow create: if isValidId(sugerenciaId) &&
+        isValidSugerencia(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      // Edición (autoguardado y guardado manual) exclusiva de administradores
+      allow update: if isValidId(sugerenciaId) &&
+        isAdmin() &&
+        isValidSugerencia(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'nombre', 'correo', 'telefono', 'profesion', 'mensaje', 'fecha', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(sugerenciaId) && isAdmin();
+    }
+
+    // --- Collection: admins ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminUid) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'addedBy']);
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // --- Collection: admin_emails ---
+    match /admin_emails/{adminEmail} {
+      allow get: if isValidEmailId(adminEmail) && (isAdmin() || (isVerifiedEmail() && request.auth.token.email.lower() == adminEmail));
+      allow list: if isAdmin();
+      allow create: if isValidEmailId(adminEmail) &&
+        isAdmin() &&
+        isValidAdminEmailInvite(incoming()) &&
+        incoming().email == adminEmail &&
+        incoming().createdAt == request.time;
+      allow update: if isValidEmailId(adminEmail) &&
+        isAdmin() &&
+        isValidAdminEmailInvite(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombre']);
+      allow delete: if isValidEmailId(adminEmail) && isAdmin() && adminEmail != 'ximenagamer809@gmail.com';
+    }
+
+    // --- Collection: metadata (public stats without PII, and test connection doc) ---
+    match /metadata/stats {
+      allow get: if true;
+      allow create: if isValidStats(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().totalSugerencias <= 1 && incoming().seeded == false));
+      allow update: if isValidStats(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().seeded == existing().seeded &&
+            incoming().totalSugerencias == existing().totalSugerencias + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalSugerencias', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+  }
+}

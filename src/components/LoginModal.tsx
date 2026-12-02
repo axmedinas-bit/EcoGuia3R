@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Lock, User, ShieldCheck, KeyRound, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { X, Lock, ShieldCheck, AlertCircle, Globe, Loader2 } from 'lucide-react';
 import { sqliteService } from '../db/sqlite';
 
 interface LoginModalProps {
@@ -13,40 +13,28 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   onLoginSuccess,
 }) => {
-  const [usuario, setUsuario] = useState('');
-  const [contrasena, setContrasena] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setError('');
     setIsLoading(true);
 
     try {
-      const res = await sqliteService.login(usuario, contrasena);
+      const res = await sqliteService.signInWithGoogleAdmin();
       if (res.success) {
         onLoginSuccess();
         onClose();
-        setUsuario('');
-        setContrasena('');
       } else {
-        setError(res.error || 'Usuario o contraseña incorrectos.');
+        setError(res.error || 'No se pudo autorizar el acceso.');
       }
     } catch {
-      setError('Error al iniciar sesión.');
+      setError('Ocurrió un error al conectar con Firebase Authentication.');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleFillDefaults = () => {
-    setUsuario('admin');
-    setContrasena('admin123');
-    setError('');
   };
 
   return (
@@ -69,7 +57,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
         {/* Header */}
         <div className="flex items-center gap-4 mb-6">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-md">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-md shrink-0">
             <Lock className="w-7 h-7" />
           </div>
           <div>
@@ -77,71 +65,61 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               Acceso Administrativo
             </h3>
             <p className="text-sm text-emerald-800 font-semibold mt-0.5">
-              Gestión de sugerencias comunitarias
+              Base de datos global sincronizada en la nube
             </p>
           </div>
         </div>
 
+        {/* Info Banner */}
+        <div className="mb-5 p-4 rounded-2xl bg-[#F4FBF5] border border-[#C5DDCB] text-xs sm:text-sm text-[#1F2E24] space-y-1.5">
+          <div className="flex items-center gap-2 font-extrabold text-[#174D32]">
+            <Globe className="w-4 h-4 text-[#2E7D32] shrink-0" />
+            <span>Sincronización multi-dispositivo</span>
+          </div>
+          <p className="text-[#4A5A4E] leading-relaxed">
+            Inicia sesión con una cuenta de Google autorizada para consultar y gestionar todos los registros globales en tiempo real desde cualquier teléfono o computadora.
+          </p>
+        </div>
+
         {/* Error message */}
         {error && (
-          <div className="mb-5 p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 text-sm font-bold flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
-            <p>{error}</p>
+          <div className="mb-5 p-4 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 text-sm font-bold flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <p className="leading-snug">{error}</p>
           </div>
         )}
 
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label className="block text-sm font-extrabold text-emerald-950 uppercase tracking-wider mb-2">
-              Usuario
-            </label>
-            <div className="relative">
-              <User className="w-5 h-5 text-emerald-700 absolute left-4 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={usuario}
-                onChange={(e) => setUsuario(e.target.value)}
-                placeholder="admin"
-                required
-                className="w-full bg-[#F4FBF5] text-emerald-950 text-base rounded-2xl pl-12 pr-4 py-3 border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-extrabold text-emerald-950 uppercase tracking-wider mb-2">
-              Contraseña
-            </label>
-            <div className="relative">
-              <KeyRound className="w-5 h-5 text-emerald-700 absolute left-4 top-1/2 -translate-y-1/2" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={contrasena}
-                onChange={(e) => setContrasena(e.target.value)}
-                placeholder="••••••••"
-                required
-                className="w-full bg-[#F4FBF5] text-emerald-950 text-base rounded-2xl pl-12 pr-12 py-3 border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-sm"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-emerald-700 hover:text-emerald-950 cursor-pointer p-1"
-              >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
-          </div>
+        {/* Google Login Button */}
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => {
+              void handleGoogleSignIn();
+            }}
+            disabled={isLoading}
+            className="w-full py-3.5 px-5 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-base shadow-lg hover:shadow-xl transition-all cursor-pointer flex items-center justify-center gap-3 disabled:opacity-60"
+          >
+            {isLoading ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>Conectando con Google...</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-5 h-5" />
+                <span>Continuar con Google</span>
+              </>
+            )}
+          </button>
 
           <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full mt-3 py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base shadow-lg hover:shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2.5"
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-[#1F2E24] font-bold text-xs transition-colors cursor-pointer"
           >
-            <ShieldCheck className="w-5 h-5" />
-            <span>{isLoading ? 'Verificando...' : 'Entrar al Panel'}</span>
+            Cancelar
           </button>
-        </form>
+        </div>
       </div>
     </div>
   );

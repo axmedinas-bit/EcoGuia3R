@@ -1,17 +1,20 @@
 export interface Sugerencia {
-  id: number;
+  id: string;
   nombre: string;
   correo: string;
   telefono: string;
   profesion: string;
   mensaje: string;
   fecha: string;
+  createdAtMs?: number;
 }
 
 export interface Administrador {
-  id: number;
+  id: string;
+  email: string;
   usuario: string;
-  contraseña_hash: string;
+  addedBy?: string;
+  esPrincipal?: boolean;
 }
 
 export interface ResiduoItem {

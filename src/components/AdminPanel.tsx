@@ -17,7 +17,6 @@ import {
   LogOut, 
   Users, 
   UserPlus, 
-  KeyRound, 
   CheckCircle2, 
   AlertCircle, 
   X, 
@@ -40,15 +39,20 @@ interface AdminPanelProps {
   onGoHome: () => void;
   onLogout: () => void;
   onRefresh: () => void;
+  onPublicCountSync?: (count: number) => void;
 }
+
+const formatShortId = (id: string) => (id.length > 8 ? id.slice(0, 8) : id);
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   onGoHome,
   onLogout,
   onRefresh,
+  onPublicCountSync,
 }) => {
-  const [sugerencias, setSugerencias] = useState<Sugerencia[]>(sqliteService.getSugerencias());
-  const [administradores, setAdministradores] = useState<Administrador[]>(sqliteService.getAdministradores());
+  const [sugerencias, setSugerencias] = useState<Sugerencia[]>([]);
+  const [administradores, setAdministradores] = useState<Administrador[]>([]);
+  const [isLoadingData, setIsLoadingData] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'sugerencias' | 'administradores' | 'python'>('sugerencias');
 
@@ -67,7 +71,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Inline new suggestion form state (with debounced autosave)
   const [isCreatingSugerencia, setIsCreatingSugerencia] = useState(false);
-  const [newRecordId, setNewRecordId] = useState<number | null>(null);
+  const [newRecordId, setNewRecordId] = useState<string | null>(null);
   const [newNombre, setNewNombre] = useState('');
   const [newCorreo, setNewCorreo] = useState('');
   const [newPaisCodigo, setNewPaisCodigo] = useState(DEFAULT_COUNTRY_CODE);
@@ -83,26 +87,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     timestamp?: string;
   }>({
     status: 'idle',
-    label: 'Sincronizado con la base de datos',
+    label: 'Conectando con la nube...',
   });
 
   // Refs to prevent duplicate inserts and race conditions
-  const activeNewIdRef = useRef<number | null>(null);
+  const activeNewIdRef = useRef<string | null>(null);
   const lastNewSavedSnapshotRef = useRef<string>('');
   const newAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastEditSavedSnapshotRef = useRef<string>('');
-  const isSavingRef = useRef<boolean>(false);
+  const inFlightNewSaveRef = useRef<Promise<boolean> | null>(null);
+  const inFlightEditSaveRef = useRef<Promise<boolean> | null>(null);
   const saveSequenceRef = useRef<number>(0);
 
-  // Password change state
-  const [changingPassAdmin, setChangingPassAdmin] = useState<Administrador | null>(null);
-  const [newPassword, setNewPassword] = useState('');
-  const [passChangeStatus, setPassChangeStatus] = useState<{ success: boolean; message: string } | null>(null);
-
-  // New Admin form
-  const [newAdminUser, setNewAdminUser] = useState('');
-  const [newAdminPass, setNewAdminPass] = useState('');
+  // New Admin form (global Google email whitelist)
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminNombre, setNewAdminNombre] = useState('');
   const [adminStatus, setAdminStatus] = useState<{ success: boolean; message: string } | null>(null);
 
   // In-app deletion states (replaces window.confirm/alert which get blocked in iframes)
@@ -111,12 +111,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const reloadData = useCallback(() => {
-    setSugerencias(sqliteService.getSugerencias());
-    setAdministradores(sqliteService.getAdministradores());
-    onRefresh();
-  }, [onRefresh]);
-
   const formatTimeNow = () =>
     new Date().toLocaleTimeString('es-CO', {
       hour: '2-digit',
@@ -124,8 +118,87 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       second: '2-digit',
     });
 
+  const reloadData = useCallback(async () => {
+    try {
+      const items = await sqliteService.fetchSugerenciasOnce();
+      setSugerencias(items);
+      setIsLoadingData(false);
+      onPublicCountSync?.(items.length);
+      void sqliteService.syncMetadataTotal(items.length);
+      onRefresh();
+    } catch {
+      setSaveState({
+        status: 'error',
+        label: 'No se pudo actualizar desde la nube',
+      });
+    }
+  }, [onRefresh, onPublicCountSync]);
+
+  // Suscripción global en tiempo real a Firestore + recarga automática al enfocar ventana
+  useEffect(() => {
+    let isMounted = true;
+    void sqliteService.ensureInitialSeed();
+
+    const unsubSugerencias = sqliteService.subscribeSugerencias(
+      (items) => {
+        if (!isMounted) return;
+        setSugerencias(items);
+        setIsLoadingData(false);
+        onPublicCountSync?.(items.length);
+        void sqliteService.syncMetadataTotal(items.length);
+        setSaveState((prev) =>
+          prev.status === 'idle'
+            ? {
+                status: 'idle',
+                label: 'Sincronizado en tiempo real',
+                timestamp: formatTimeNow(),
+              }
+            : prev
+        );
+      },
+      (errMsg) => {
+        if (!isMounted) return;
+        setIsLoadingData(false);
+        setSaveState({ status: 'error', label: errMsg });
+      }
+    );
+
+    const unsubAdmins = sqliteService.subscribeAdministradores(
+      (admins) => {
+        if (!isMounted) return;
+        setAdministradores(admins);
+      },
+      (errMsg) => {
+        if (!isMounted) return;
+        setAdminStatus({ success: false, message: errMsg });
+      }
+    );
+
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      void sqliteService.fetchSugerenciasOnce().then((items) => {
+        if (!isMounted) return;
+        setSugerencias(items);
+        onPublicCountSync?.(items.length);
+      }).catch(() => {
+        // El listener onSnapshot mantiene el reintento automático
+      });
+    };
+
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+
+    return () => {
+      isMounted = false;
+      unsubSugerencias();
+      unsubAdmins();
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+    };
+  }, [onPublicCountSync]);
+
   const buildSnapshot = (
-    id: number | null,
+    id: string | null,
     nombre: string,
     correo: string,
     telefono: string,
@@ -163,8 +236,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, []);
 
   const persistNewRecord = useCallback(
-    (isManual: boolean): boolean => {
+    async (isManual: boolean): Promise<boolean> => {
       clearNewAutoSaveTimer();
+
+      if (inFlightNewSaveRef.current) {
+        await inFlightNewSaveRef.current;
+      }
 
       const telefonoCompleto = formatPhoneWithCountryCode(newPaisCodigo, newTelefonoLocal);
       const validationError = validateSugerenciaInput({
@@ -203,28 +280,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         return true;
       }
 
-      if (isSavingRef.current) {
-        return false;
-      }
-
-      isSavingRef.current = true;
       const seq = ++saveSequenceRef.current;
       setNewFormError('');
-      setSaveState({ status: 'saving', label: 'Guardando...' });
+      setSaveState({ status: 'saving', label: 'Guardando en la nube...' });
 
-      try {
-        const res = sqliteService.saveSugerencia({
-          id: currentId,
+      const saveTask = (async (): Promise<boolean> => {
+        const res = await sqliteService.saveSugerencia({
+          id: activeNewIdRef.current,
           nombre: newNombre,
           correo: newCorreo,
           telefono: telefonoCompleto,
           profesion: newProfesion,
           mensaje: newMensaje,
         });
-
-        if (seq !== saveSequenceRef.current) {
-          return res.success;
-        }
 
         if (res.success && res.sugerencia) {
           // Promover ID de forma síncrona para evitar duplicados en siguientes disparos
@@ -238,26 +306,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             res.sugerencia.profesion,
             res.sugerencia.mensaje
           );
-          reloadData();
-          setSaveState({
-            status: 'saved',
-            label: isManual
-              ? `Guardado en base de datos (#${res.sugerencia.id})`
-              : `Guardado automáticamente (#${res.sugerencia.id})`,
-            timestamp: formatTimeNow(),
-          });
+          if (seq === saveSequenceRef.current) {
+            setSaveState({
+              status: 'saved',
+              label: isManual
+                ? `Guardado global (#${formatShortId(res.sugerencia.id)})`
+                : `Guardado automáticamente (#${formatShortId(res.sugerencia.id)})`,
+              timestamp: formatTimeNow(),
+            });
+          }
           return true;
-        } else {
-          const errMsg = res.error || 'No se pudo guardar el registro.';
-          setNewFormError(errMsg);
-          setSaveState({ status: 'error', label: errMsg });
-          return false;
         }
-      } finally {
-        isSavingRef.current = false;
-      }
+
+        const errMsg = res.error || 'No se pudo guardar el registro.';
+        setNewFormError(errMsg);
+        setSaveState({ status: 'error', label: errMsg });
+        return false;
+      })();
+
+      inFlightNewSaveRef.current = saveTask.finally(() => {
+        inFlightNewSaveRef.current = null;
+      });
+      return await inFlightNewSaveRef.current;
     },
-    [newNombre, newCorreo, newPaisCodigo, newTelefonoLocal, newProfesion, newMensaje, reloadData]
+    [newNombre, newCorreo, newPaisCodigo, newTelefonoLocal, newProfesion, newMensaje]
   );
 
   // Debounced autosave (650ms) for new record creation (modo permisivo para datos sucios)
@@ -272,7 +344,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       newMensaje !== '';
 
     if (!hasAnyInput && activeNewIdRef.current === null) {
-      setSaveState({ status: 'idle', label: 'Sincronizado con la base de datos' });
+      setSaveState((prev) =>
+        prev.status === 'pending'
+          ? { status: 'idle', label: 'Sincronizado en tiempo real' }
+          : prev
+      );
       return;
     }
 
@@ -296,7 +372,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setSaveState({ status: 'pending', label: 'Escribiendo... autoguardado pendiente' });
 
     newAutoSaveTimerRef.current = setTimeout(() => {
-      persistNewRecord(false);
+      void persistNewRecord(false);
     }, 650);
 
     return () => {
@@ -325,33 +401,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setNewProfesion('');
     setNewMensaje('');
     setNewFormError('');
-    setSaveState({ status: 'idle', label: 'Listo para un nuevo registro' });
+    setSaveState({ status: 'idle', label: 'Listo para un nuevo registro global' });
   };
 
   const handleDelete = (s: Sugerencia) => {
     setDeletingSugerencia(s);
   };
 
-  const confirmDeleteSugerencia = () => {
+  const confirmDeleteSugerencia = async () => {
     if (!deletingSugerencia) return;
     const deletedId = deletingSugerencia.id;
     const deletedName = deletingSugerencia.nombre;
-    const ok = sqliteService.deleteSugerencia(deletedId);
-    if (ok) {
+    const res = await sqliteService.deleteSugerencia(deletedId);
+    if (res.success) {
       if (activeNewIdRef.current === deletedId) {
         handleResetNewSugerencia();
       }
       setDeletingSugerencia(null);
-      reloadData();
       setFeedbackMessage({
         type: 'success',
-        text: `La sugerencia de "${deletedName}" (#${deletedId}) ha sido eliminada correctamente.`
+        text: `El registro "${deletedName || 'Sin nombre'}" (#${formatShortId(deletedId)}) fue eliminado de la base de datos global.`
       });
       setTimeout(() => setFeedbackMessage(null), 4000);
     } else {
       setFeedbackMessage({
         type: 'error',
-        text: 'No se pudo eliminar el registro seleccionado.'
+        text: res.error || 'No se pudo eliminar el registro seleccionado.'
       });
     }
   };
@@ -378,9 +453,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const persistEditSugerencia = useCallback(
-    (isManual: boolean): boolean => {
+    async (isManual: boolean): Promise<boolean> => {
       clearEditAutoSaveTimer();
       if (!editingSugerencia) return false;
+
+      if (inFlightEditSaveRef.current) {
+        await inFlightEditSaveRef.current;
+      }
 
       const telefonoCompleto = formatPhoneWithCountryCode(editPaisCodigo, editTelefonoLocal);
       const validationError = validateSugerenciaInput({
@@ -418,13 +497,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         return true;
       }
 
-      if (isSavingRef.current) return false;
-      isSavingRef.current = true;
       setEditError('');
-      setSaveState({ status: 'saving', label: 'Guardando...' });
+      setSaveState({ status: 'saving', label: 'Guardando cambios...' });
 
-      try {
-        const res = sqliteService.saveSugerencia({
+      const editTask = (async (): Promise<boolean> => {
+        const res = await sqliteService.saveSugerencia({
           id: editingSugerencia.id,
           nombre: editNombre,
           correo: editCorreo,
@@ -442,24 +519,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             res.sugerencia.profesion,
             res.sugerencia.mensaje
           );
-          reloadData();
           setSaveState({
             status: 'saved',
             label: isManual
-              ? `Registro #${res.sugerencia.id} guardado`
-              : `Guardado automáticamente (#${res.sugerencia.id})`,
+              ? `Registro #${formatShortId(res.sugerencia.id)} guardado`
+              : `Guardado automáticamente (#${formatShortId(res.sugerencia.id)})`,
             timestamp: formatTimeNow(),
           });
           return true;
-        } else {
-          const err = res.error || 'No se pudo guardar la modificación.';
-          setEditError(err);
-          setSaveState({ status: 'error', label: err });
-          return false;
         }
-      } finally {
-        isSavingRef.current = false;
-      }
+
+        const err = res.error || 'No se pudo guardar la modificación.';
+        setEditError(err);
+        setSaveState({ status: 'error', label: err });
+        return false;
+      })();
+
+      inFlightEditSaveRef.current = editTask.finally(() => {
+        inFlightEditSaveRef.current = null;
+      });
+      return await inFlightEditSaveRef.current;
     },
     [
       editingSugerencia,
@@ -469,7 +548,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       editTelefonoLocal,
       editProfesion,
       editMensaje,
-      reloadData,
     ]
   );
 
@@ -495,7 +573,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setSaveState({ status: 'pending', label: 'Editando... autoguardado pendiente' });
 
     editAutoSaveTimerRef.current = setTimeout(() => {
-      persistEditSugerencia(false);
+      void persistEditSugerencia(false);
     }, 650);
 
     return () => {
@@ -512,33 +590,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     persistEditSugerencia,
   ]);
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = persistEditSugerencia(true);
+    const editingId = editingSugerencia?.id;
+    const ok = await persistEditSugerencia(true);
     if (ok) {
       setEditingSugerencia(null);
       setFeedbackMessage({
         type: 'success',
-        text: `Los cambios del registro #${editingSugerencia?.id} se guardaron en la base de datos.`,
+        text: `Los cambios del registro #${editingId ? formatShortId(editingId) : ''} se guardaron en la base de datos global.`,
       });
       setTimeout(() => setFeedbackMessage(null), 4000);
     }
   };
 
   // Explicit "Guardar en base de datos" / "Guardar ahora" handler
-  const handleForceSaveToDatabase = (forceCreateEmpty = false) => {
+  const handleForceSaveToDatabase = async (forceCreateEmpty = false) => {
     clearNewAutoSaveTimer();
     clearEditAutoSaveTimer();
 
     if (editingSugerencia) {
-      const ok = persistEditSugerencia(true);
+      const ok = await persistEditSugerencia(true);
       if (!ok) return;
-      const sync = sqliteService.syncDatabase();
-      reloadData();
+      const sync = await sqliteService.syncDatabase();
       if (sync.success) {
+        setSugerencias(sync.items);
+        onPublicCountSync?.(sync.totalSugerencias);
         setFeedbackMessage({
           type: 'success',
-          text: `Cambios guardados y sincronizados en la base de datos (${sync.totalSugerencias} registros).`,
+          text: `Cambios guardados y sincronizados globalmente (${sync.totalSugerencias} registros).`,
         });
         setTimeout(() => setFeedbackMessage(null), 4000);
       }
@@ -554,35 +634,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         newMensaje !== '';
 
       if (hasAnyInput || activeNewIdRef.current !== null || forceCreateEmpty) {
-        persistNewRecord(true);
+        const ok = await persistNewRecord(true);
+        if (!ok) return;
       }
     }
 
-    const sync = sqliteService.syncDatabase();
-    reloadData();
+    const sync = await sqliteService.syncDatabase();
     if (sync.success) {
+      setSugerencias(sync.items);
+      onPublicCountSync?.(sync.totalSugerencias);
       setSaveState({
         status: 'saved',
-        label: 'Base de datos sincronizada',
+        label: 'Base de datos global sincronizada',
         timestamp: sync.syncedAt,
       });
       setFeedbackMessage({
         type: 'success',
-        text: `Base de datos guardada y sincronizada correctamente (${sync.totalSugerencias} registros en Buzón Ciudadano).`,
+        text: `Base de datos sincronizada globalmente (${sync.totalSugerencias} registros visibles en todos los dispositivos).`,
       });
       setTimeout(() => setFeedbackMessage(null), 4000);
     } else {
       setSaveState({ status: 'error', label: sync.error || 'Error de sincronización' });
       setFeedbackMessage({
         type: 'error',
-        text: sync.error || 'Error al sincronizar con la base de datos.',
+        text: sync.error || 'Error al sincronizar con la base de datos remota.',
       });
     }
   };
 
   // Download Excel (.xls format compatible with Microsoft Excel and Google Sheets)
   const handleDownloadExcel = () => {
-    const data = sqliteService.getSugerencias();
+    const data = sugerencias;
     const dateStr = new Date().toLocaleDateString('es-CO');
 
     // Create a styled HTML table spreadsheet that Excel opens natively with all styles and accents
@@ -605,8 +687,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </style>
       </head>
       <body>
-        <div class="title">EcoGuía - Reporte de Sugerencias Ciudadanas</div>
-        <div class="subtitle">Generado el: ${dateStr} | Total de registros: ${data.length}</div>
+        <div class="title">EcoGuía - Reporte Global de Sugerencias Ciudadanas</div>
+        <div class="subtitle">Generado el: ${dateStr} | Total de registros globales: ${data.length}</div>
         <table>
           <thead>
             <tr>
@@ -625,13 +707,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     for (const s of data) {
       excelContent += `
         <tr>
-          <td>${s.id}</td>
+          <td>${escapeHtml(s.id)}</td>
           <td>${escapeHtml(s.nombre)}</td>
           <td>${escapeHtml(s.correo)}</td>
           <td>${escapeHtml(s.telefono || 'No registrado')}</td>
           <td>${escapeHtml(s.profesion || 'No registrado')}</td>
           <td>${escapeHtml(s.mensaje)}</td>
-          <td>${s.fecha}</td>
+          <td>${escapeHtml(s.fecha)}</td>
         </tr>
       `;
     }
@@ -655,7 +737,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleExportPythonSQL = () => {
-    const dump = sqliteService.exportSQLDump();
+    const dump = sqliteService.exportSQLDump(sugerencias, administradores);
     const blob = new Blob([dump], { type: 'text/plain;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -668,63 +750,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const escapeHtml = (str: string) => {
-    return str
+    return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   };
 
-  // Admin creation
+  // Global admin authorization by Google email
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAdminUser.trim() || !newAdminPass) return;
-    const res = await sqliteService.createAdmin(newAdminUser, newAdminPass);
+    if (!newAdminEmail.trim()) return;
+    const res = await sqliteService.createAdminEmail(newAdminEmail, newAdminNombre);
     if (res.success) {
-      setAdminStatus({ success: true, message: `El administrador '${newAdminUser}' ha sido registrado exitosamente.` });
-      setNewAdminUser('');
-      setNewAdminPass('');
-      reloadData();
+      setAdminStatus({
+        success: true,
+        message: `El correo '${newAdminEmail.trim().toLowerCase()}' fue autorizado globalmente como administrador.`,
+      });
+      setNewAdminEmail('');
+      setNewAdminNombre('');
     } else {
-      setAdminStatus({ success: false, message: res.error || 'No se pudo crear el administrador.' });
+      setAdminStatus({ success: false, message: res.error || 'No se pudo autorizar el correo.' });
     }
   };
 
-  // Password update
-  const handleUpdatePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!changingPassAdmin || !newPassword.trim()) return;
-    const res = await sqliteService.updateAdminPassword(changingPassAdmin.id, newPassword);
-    if (res.success) {
-      setPassChangeStatus({ success: true, message: `Contraseña actualizada correctamente para ${changingPassAdmin.usuario}.` });
-      setNewPassword('');
-      setTimeout(() => {
-        setChangingPassAdmin(null);
-        setPassChangeStatus(null);
-      }, 1500);
-      reloadData();
-    } else {
-      setPassChangeStatus({ success: false, message: res.error || 'Error al actualizar.' });
-    }
-  };
-
-  // Delete admin
+  // Delete admin email authorization
   const handleDeleteAdmin = (admin: Administrador) => {
     setAdminDeleteError(null);
     setDeletingAdmin(admin);
   };
 
-  const confirmDeleteAdmin = () => {
+  const confirmDeleteAdmin = async () => {
     if (!deletingAdmin) return;
-    const res = sqliteService.deleteAdmin(deletingAdmin.id);
+    const res = await sqliteService.deleteAdminEmail(deletingAdmin.id);
     if (res.success) {
-      const username = deletingAdmin.usuario;
+      const email = deletingAdmin.email;
       setDeletingAdmin(null);
       setAdminDeleteError(null);
-      reloadData();
       setFeedbackMessage({
         type: 'success',
-        text: `Se ha retirado el acceso al administrador '${username}' correctamente.`
+        text: `Se ha retirado el acceso global al administrador '${email}' correctamente.`
       });
       setTimeout(() => setFeedbackMessage(null), 4000);
     } else {
@@ -803,9 +868,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             {/* Botón explícito de guardado en base de datos */}
             <button
               type="button"
-              onClick={() => handleForceSaveToDatabase(false)}
+              onClick={() => {
+                void handleForceSaveToDatabase(false);
+              }}
               className="btn-shine px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-[#2E7D32] hover:bg-[#1B5E20] active:scale-95 text-white transition-all cursor-pointer flex items-center gap-2 shadow-md hover:shadow-lg"
-              title="Guardar cambios pendientes y sincronizar con la base de datos"
+              title="Guardar cambios pendientes y sincronizar con la base de datos global"
             >
               <Save className="w-4 h-4" />
               <span>Guardar en base de datos</span>
@@ -951,9 +1018,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </button>
 
                 <button
-                  onClick={reloadData}
+                  onClick={() => {
+                    void reloadData();
+                  }}
                   className="p-3 rounded-xl bg-white hover:bg-emerald-50 text-[#174D32] border border-[#C5DDCB] text-sm font-bold transition-colors cursor-pointer shadow-sm"
-                  title="Actualizar datos"
+                  title="Sincronizar datos desde la nube"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
@@ -989,12 +1058,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </h3>
                       {newRecordId !== null && (
                         <span className="bg-emerald-100 text-[#174D32] text-xs font-extrabold px-2.5 py-0.5 rounded-full border border-emerald-300">
-                          ID #{newRecordId} activo
+                          ID #{formatShortId(newRecordId)} activo
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-[#4A5A4E] mt-0.5">
-                      Al escribir cualquier campo se guardará automáticamente tras 650 ms (permite texto libre y datos de prueba).
+                      Al escribir cualquier campo se guardará automáticamente tras 650 ms en la nube (permite texto libre y datos de prueba).
                     </p>
                   </div>
 
@@ -1008,7 +1077,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleForceSaveToDatabase(true)}
+                      onClick={() => {
+                        void handleForceSaveToDatabase(true);
+                      }}
                       className="px-4 py-2 rounded-xl bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm"
                     >
                       <Save className="w-3.5 h-3.5" />
@@ -1148,12 +1219,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </span>
               </div>
 
-              {filtered.length > 0 ? (
+              {isLoadingData ? (
+                <div className="p-12 text-center text-[#4A5A4E] flex flex-col items-center gap-3">
+                  <Loader2 className="w-8 h-8 text-[#2E7D32] animate-spin" />
+                  <p className="font-display font-bold text-base text-[#1F2E24]">
+                    Sincronizando registros globales...
+                  </p>
+                </div>
+              ) : filtered.length > 0 ? (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm sm:text-base">
                     <thead>
                       <tr className="bg-[#E8F5E9] text-[#174D32] font-extrabold border-b border-[#C5DDCB] text-sm">
-                        <th className="py-4 px-4 w-14 text-center">ID</th>
+                        <th className="py-4 px-4 w-20 text-center">ID</th>
                         <th className="py-4 px-4">Remitente</th>
                         <th className="py-4 px-4">Correo</th>
                         <th className="py-4 px-4 whitespace-nowrap">Teléfono</th>
@@ -1166,8 +1244,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <tbody className="divide-y divide-[#E3F1E6]">
                       {filtered.map((s) => (
                         <tr key={s.id} className="hover:bg-[#F4FBF5] transition-colors">
-                          <td className="py-4 px-4 font-mono font-bold text-center text-[#2E7D32]">
-                            {s.id}
+                          <td className="py-4 px-4 font-mono font-bold text-center text-xs text-[#2E7D32]" title={s.id}>
+                            #{formatShortId(s.id)}
                           </td>
                           <td className="py-4 px-4 font-bold text-[#1F2E24] max-w-[180px] break-words [overflow-wrap:anywhere]">
                             {s.nombre && s.nombre.trim() ? (
@@ -1274,10 +1352,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div>
                   <h3 className="font-display font-bold text-xl text-[#1F2E24] flex items-center gap-2">
                     <UserCheck className="w-5 h-5 text-[#2E7D32]" />
-                    Administradores autorizados
+                    Administradores autorizados (Global)
                   </h3>
                   <p className="text-xs text-[#4A5A4E] mt-0.5">
-                    Usuarios con permisos para ver, editar y descargar sugerencias
+                    Cuentas de Google con acceso sincronizado desde cualquier dispositivo
                   </p>
                 </div>
                 <span className="text-xs font-bold bg-emerald-100 text-[#174D32] px-2.5 py-1 rounded-full">
@@ -1288,35 +1366,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="divide-y divide-[#E3F1E6]">
                 {administradores.map((admin) => (
                   <div key={admin.id} className="py-4 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-[#174D32] flex items-center justify-center font-bold text-sm">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-[#174D32] flex items-center justify-center font-bold text-sm shrink-0">
                         {admin.usuario.charAt(0).toUpperCase()}
                       </div>
-                      <div>
-                        <p className="font-bold text-sm text-[#1F2E24]">{admin.usuario}</p>
-                        <p className="text-[11px] text-[#4A5A4E]">ID #{admin.id} &bull; Acceso total</p>
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#1F2E24] truncate">{admin.usuario}</p>
+                        <p className="text-[11px] text-[#4A5A4E] truncate">
+                          {admin.email} &bull; {admin.esPrincipal ? 'Administrador Principal' : 'Acceso total global'}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => {
-                          setChangingPassAdmin(admin);
-                          setNewPassword('');
-                          setPassChangeStatus(null);
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer border border-amber-200"
-                        title="Cambiar contraseña de este administrador"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>Cambiar clave</span>
-                      </button>
-
-                      {administradores.length > 1 && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {admin.esPrincipal ? (
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-[#174D32] text-[11px] font-bold border border-emerald-200">
+                          Principal
+                        </span>
+                      ) : (
                         <button
                           onClick={() => handleDeleteAdmin(admin)}
                           className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 transition-colors cursor-pointer border border-rose-200"
-                          title="Eliminar administrador"
+                          title="Revocar acceso"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1327,15 +1398,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Crear nuevo administrador */}
+            {/* Autorizar nuevo administrador por correo Google */}
             <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-[#C5DDCB] shadow-md space-y-5">
               <div className="border-b border-[#E3F1E6] pb-4">
                 <h3 className="font-display font-bold text-xl text-[#1F2E24] flex items-center gap-2">
                   <UserPlus className="w-5 h-5 text-[#2E7D32]" />
-                  Nuevo Administrador
+                  Autorizar Administrador
                 </h3>
                 <p className="text-xs text-[#4A5A4E] mt-0.5">
-                  Crea una nueva cuenta con usuario y clave segura
+                  Agrega una cuenta de Google para darle acceso global desde cualquier dispositivo
                 </p>
               </div>
 
@@ -1350,30 +1421,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               )}
 
-              <form onSubmit={handleCreateAdmin} className="space-y-4">
+              <form onSubmit={(e) => { void handleCreateAdmin(e); }} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
-                    Nombre de usuario
+                    Nombre o cargo
                   </label>
                   <input
                     type="text"
-                    value={newAdminUser}
-                    onChange={(e) => setNewAdminUser(e.target.value)}
-                    placeholder="Ej. coordinador, supervisor..."
-                    required
+                    value={newAdminNombre}
+                    onChange={(e) => setNewAdminNombre(e.target.value)}
+                    placeholder="Ej. Coordinador Ambiental"
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
-                    Contraseña
+                    Correo de Google
                   </label>
                   <input
-                    type="password"
-                    value={newAdminPass}
-                    onChange={(e) => setNewAdminPass(e.target.value)}
-                    placeholder="••••••••"
+                    type="email"
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    placeholder="usuario@gmail.com"
                     required
                     className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
                   />
@@ -1383,7 +1453,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="submit"
                   className="w-full py-3 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white font-bold text-xs shadow-md transition-colors cursor-pointer"
                 >
-                  Guardar Nuevo Administrador
+                  Autorizar Correo Administrador
                 </button>
               </form>
             </div>
@@ -1534,8 +1604,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
 
             <div className="flex items-center gap-3 mb-6">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-[#2E7D32] flex items-center justify-center font-display font-bold text-xl">
-                #{viewingSugerencia.id}
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-[#2E7D32] flex items-center justify-center font-display font-bold text-sm px-2" title={viewingSugerencia.id}>
+                #{formatShortId(viewingSugerencia.id)}
               </div>
               <div>
                 <h3 className="font-display font-bold text-xl text-[#1F2E24]">
@@ -1666,7 +1736,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
               <div>
                 <h3 className="font-display font-bold text-xl text-[#1F2E24]">
-                  Editar Sugerencia #{editingSugerencia.id}
+                  Editar Sugerencia #{formatShortId(editingSugerencia.id)}
                 </h3>
                 <span className="text-xs font-semibold text-[#4A5A4E]">
                   Modifica cualquier campo libremente; autoguardado activo
@@ -1680,7 +1750,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleSaveEdit} noValidate className="space-y-4">
+            <form onSubmit={(e) => { void handleSaveEdit(e); }} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
@@ -1790,75 +1860,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: CAMBIAR CONTRASEÑA DE ADMINISTRADOR */}
-      {changingPassAdmin && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-          onClick={() => setChangingPassAdmin(null)}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-[#C5DDCB] relative animate-in fade-in zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setChangingPassAdmin(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#174D32] transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <h3 className="font-display font-bold text-lg text-[#1F2E24] mb-1">
-              Cambiar Contraseña
-            </h3>
-            <p className="text-xs text-[#4A5A4E] mb-4">
-              Para el administrador: <strong className="text-[#2E7D32]">{changingPassAdmin.usuario}</strong>
-            </p>
-
-            {passChangeStatus && (
-              <div className={`mb-3 p-3 rounded-xl text-xs font-semibold ${
-                passChangeStatus.success
-                  ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
-                  : 'bg-rose-100 text-rose-950 border border-rose-300'
-              }`}>
-                {passChangeStatus.message}
-              </div>
-            )}
-
-            <form onSubmit={handleUpdatePassword} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-[#1F2E24] uppercase mb-1">
-                  Nueva Contraseña
-                </label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-3.5 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setChangingPassAdmin(null)}
-                  className="px-3 py-1.5 rounded-full bg-slate-100 text-xs font-bold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-1.5 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white text-xs font-bold cursor-pointer"
-                >
-                  Actualizar
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* MODAL 4: CONFIRMAR ELIMINACIÓN DE SUGERENCIA (SEGURO PARA IFRAMES) */}
       {deletingSugerencia && (
         <div
@@ -1886,22 +1887,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   ¿Eliminar sugerencia?
                 </h3>
                 <span className="text-xs text-rose-700 font-semibold">
-                  Acción permanente e irreversible
+                  Acción permanente e irreversible en la nube
                 </span>
               </div>
             </div>
 
             <p className="text-sm text-[#4A5A4E] mb-4 leading-relaxed">
               ¿Estás seguro de que deseas eliminar permanentemente el registro de{' '}
-              <strong className="text-[#1F2E24] font-bold">"{deletingSugerencia.nombre}"</strong> (ID #{deletingSugerencia.id})?
+              <strong className="text-[#1F2E24] font-bold">"{deletingSugerencia.nombre || 'Vacío'}"</strong> (ID #{formatShortId(deletingSugerencia.id)})?
             </p>
 
             <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-3.5 mb-5 text-xs text-rose-950 space-y-1">
-              <p className="font-mono text-[11px] text-rose-800 font-semibold">
-                {deletingSugerencia.correo} &bull; {deletingSugerencia.fecha}
+              <p className="font-mono text-[11px] text-rose-800 font-semibold break-words [overflow-wrap:anywhere]">
+                {deletingSugerencia.correo || 'Sin correo'} &bull; {deletingSugerencia.fecha}
               </p>
-              <p className="italic text-[#1F2E24] line-clamp-3">
-                "{deletingSugerencia.mensaje}"
+              <p className="italic text-[#1F2E24] line-clamp-3 break-words [overflow-wrap:anywhere]">
+                "{deletingSugerencia.mensaje || 'Vacío'}"
               </p>
             </div>
 
@@ -1915,7 +1916,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={confirmDeleteSugerencia}
+                onClick={() => {
+                  void confirmDeleteSugerencia();
+                }}
                 className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-bold transition-all shadow-md hover:shadow-lg flex items-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
@@ -1953,7 +1956,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   ¿Retirar acceso a administrador?
                 </h3>
                 <span className="text-xs text-rose-700 font-semibold">
-                  Acceso y credenciales revocadas
+                  Se revocará su acceso global en la nube
                 </span>
               </div>
             </div>
@@ -1966,7 +1969,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <p className="text-sm text-[#4A5A4E] mb-5 leading-relaxed">
               ¿Confirmas que deseas retirar el acceso al administrador{' '}
-              <strong className="text-[#1F2E24] font-bold">'{deletingAdmin.usuario}'</strong> (ID #{deletingAdmin.id})?
+              <strong className="text-[#1F2E24] font-bold">'{deletingAdmin.email}'</strong>?
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-2">
@@ -1979,7 +1982,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={confirmDeleteAdmin}
+                onClick={() => {
+                  void confirmDeleteAdmin();
+                }}
                 className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-xs font-bold transition-all shadow-md hover:shadow-lg flex items-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />

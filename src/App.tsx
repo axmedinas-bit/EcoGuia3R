@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { WhyRecycle } from './components/WhyRecycle';
@@ -12,55 +13,85 @@ import { LoginModal } from './components/LoginModal';
 import { PythonModal } from './components/PythonModal';
 import { Footer } from './components/Footer';
 import { sqliteService } from './db/sqlite';
+import { auth } from './firebase';
 import { ResiduoItem } from './types';
 import { CheckCircle2 } from 'lucide-react';
 
 export default function App() {
-  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
-    return sessionStorage.getItem('ecoguia_admin_session') === 'true';
-  });
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [activeView, setActiveView] = useState<'home' | 'panel'>('home');
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isPythonModalOpen, setIsPythonModalOpen] = useState(false);
-  const [sugerenciasCount, setSugerenciasCount] = useState<number>(() => {
-    return sqliteService.getSugerencias().length;
-  });
+  const [sugerenciasCount, setSugerenciasCount] = useState<number>(0);
   const [flashMessage, setFlashMessage] = useState<string | null>(null);
 
-  // Initialize SQLite state
-  useEffect(() => {
-    sqliteService.init();
-    setSugerenciasCount(sqliteService.getSugerencias().length);
-  }, []);
-
-  const showFlash = (msg: string) => {
+  const showFlash = useCallback((msg: string) => {
     setFlashMessage(msg);
     setTimeout(() => {
       setFlashMessage((current) => (current === msg ? null : current));
     }, 4000);
-  };
+  }, []);
+
+  // Escucha global en tiempo real de Firebase Auth y estadísticas públicas de Firestore
+  useEffect(() => {
+    sqliteService.init();
+
+    const unsubStats = sqliteService.subscribePublicStats((count) => {
+      setSugerenciasCount(count);
+    });
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setIsAdmin(false);
+        setActiveView((prev) => (prev === 'panel' ? 'home' : prev));
+        return;
+      }
+      const authorized = await sqliteService.verifyUserIsAdmin(user);
+      setIsAdmin(authorized);
+      if (!authorized) {
+        setActiveView((prev) => (prev === 'panel' ? 'home' : prev));
+      }
+    });
+
+    const handleWindowFocus = () => {
+      void sqliteService.fetchPublicStatsOnce().then((count) => {
+        if (count > 0) setSugerenciasCount(count);
+      });
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+
+    return () => {
+      unsubStats();
+      unsubAuth();
+      window.removeEventListener('focus', handleWindowFocus);
+    };
+  }, []);
 
   const handleLoginSuccess = () => {
     setIsAdmin(true);
-    sessionStorage.setItem('ecoguia_admin_session', 'true');
     setActiveView('panel');
-    showFlash('Has iniciado sesión como administrador.');
+    showFlash('Has iniciado sesión como administrador global.');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await sqliteService.signOutAdmin();
     setIsAdmin(false);
-    sessionStorage.removeItem('ecoguia_admin_session');
     setActiveView('home');
     showFlash('Has cerrado sesión correctamente.');
   };
 
-  const handleRefreshData = () => {
-    setSugerenciasCount(sqliteService.getSugerencias().length);
-  };
+  const handleRefreshData = useCallback(() => {
+    void sqliteService.fetchPublicStatsOnce().then((count) => {
+      setSugerenciasCount(count);
+    });
+  }, []);
 
   const handleSuggestionAdded = () => {
-    setSugerenciasCount(sqliteService.getSugerencias().length);
-    showFlash('¡Tu sugerencia fue recibida exitosamente! Muchas gracias por tu aporte.');
+    void sqliteService.fetchPublicStatsOnce().then((count) => {
+      if (count > 0) setSugerenciasCount(count);
+    });
+    showFlash('¡Tu sugerencia fue guardada en la base de datos global! Gracias por tu aporte.');
   };
 
   const handleSelectSearchResiduo = (item: ResiduoItem) => {
@@ -94,7 +125,9 @@ export default function App() {
       <Navbar
         isAdmin={isAdmin}
         onOpenLogin={() => setIsLoginOpen(true)}
-        onLogout={handleLogout}
+        onLogout={() => {
+          void handleLogout();
+        }}
         onOpenPanel={() => setActiveView('panel')}
         activeView={activeView}
         onGoHome={() => setActiveView('home')}
@@ -105,11 +138,14 @@ export default function App() {
 
       {/* Main Content Router */}
       <main id="inicio" className="flex-1">
-        {activeView === 'panel' ? (
+        {activeView === 'panel' && isAdmin ? (
           <AdminPanel
             onGoHome={() => setActiveView('home')}
-            onLogout={handleLogout}
+            onLogout={() => {
+              void handleLogout();
+            }}
             onRefresh={handleRefreshData}
+            onPublicCountSync={setSugerenciasCount}
           />
         ) : (
           <>
