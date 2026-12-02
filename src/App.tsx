@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { WhyRecycle } from './components/WhyRecycle';
@@ -13,7 +12,6 @@ import { LoginModal } from './components/LoginModal';
 import { PythonModal } from './components/PythonModal';
 import { Footer } from './components/Footer';
 import { sqliteService } from './db/sqlite';
-import { auth } from './firebase';
 import { ResiduoItem } from './types';
 import { CheckCircle2 } from 'lucide-react';
 
@@ -32,7 +30,7 @@ export default function App() {
     }, 4000);
   }, []);
 
-  // Escucha global en tiempo real de Firebase Auth y estadísticas públicas de Firestore
+  // Escucha global de estadísticas públicas desde Cloud SQL
   useEffect(() => {
     sqliteService.init();
 
@@ -40,22 +38,9 @@ export default function App() {
       setSugerenciasCount(count);
     });
 
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        setIsAdmin(false);
-        setActiveView((prev) => (prev === 'panel' ? 'home' : prev));
-        return;
-      }
-      const authorized = await sqliteService.verifyUserIsAdmin(user);
-      setIsAdmin(authorized);
-      if (!authorized) {
-        setActiveView((prev) => (prev === 'panel' ? 'home' : prev));
-      }
-    });
-
     const handleWindowFocus = () => {
       void sqliteService.fetchPublicStatsOnce().then((count) => {
-        if (count > 0) setSugerenciasCount(count);
+        setSugerenciasCount(count);
       });
     };
 
@@ -63,7 +48,6 @@ export default function App() {
 
     return () => {
       unsubStats();
-      unsubAuth();
       window.removeEventListener('focus', handleWindowFocus);
     };
   }, []);
@@ -71,7 +55,7 @@ export default function App() {
   const handleLoginSuccess = () => {
     setIsAdmin(true);
     setActiveView('panel');
-    showFlash('Has iniciado sesión como administrador global.');
+    showFlash(`Has iniciado sesión como ${sqliteService.getCurrentAdminUsername()}.`);
   };
 
   const handleLogout = async () => {
@@ -89,7 +73,7 @@ export default function App() {
 
   const handleSuggestionAdded = () => {
     void sqliteService.fetchPublicStatsOnce().then((count) => {
-      if (count > 0) setSugerenciasCount(count);
+      setSugerenciasCount(count);
     });
     showFlash('¡Tu sugerencia fue guardada en la base de datos global! Gracias por tu aporte.');
   };

@@ -100,10 +100,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const inFlightEditSaveRef = useRef<Promise<boolean> | null>(null);
   const saveSequenceRef = useRef<number>(0);
 
-  // New Admin form (global Google email whitelist)
-  const [newAdminEmail, setNewAdminEmail] = useState('');
-  const [newAdminNombre, setNewAdminNombre] = useState('');
+  // Admin management state (classic username & password)
+  const [newAdminUsuario, setNewAdminUsuario] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [newAdminConfirmPassword, setNewAdminConfirmPassword] = useState('');
+  const [isCreatingAdmin, setIsCreatingAdmin] = useState(false);
   const [adminStatus, setAdminStatus] = useState<{ success: boolean; message: string } | null>(null);
+
+  // Change password state for active admin
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState<{ success: boolean; message: string } | null>(null);
 
   // In-app deletion states (replaces window.confirm/alert which get blocked in iframes)
   const [deletingSugerencia, setDeletingSugerencia] = useState<Sugerencia | null>(null);
@@ -757,24 +766,68 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       .replace(/"/g, '&quot;');
   };
 
-  // Global admin authorization by Google email
+  // Global admin creation (usuario + contraseña)
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAdminEmail.trim()) return;
-    const res = await sqliteService.createAdminEmail(newAdminEmail, newAdminNombre);
-    if (res.success) {
-      setAdminStatus({
-        success: true,
-        message: `El correo '${newAdminEmail.trim().toLowerCase()}' fue autorizado globalmente como administrador.`,
-      });
-      setNewAdminEmail('');
-      setNewAdminNombre('');
-    } else {
-      setAdminStatus({ success: false, message: res.error || 'No se pudo autorizar el correo.' });
+    setAdminStatus(null);
+
+    if (!newAdminUsuario.trim()) {
+      setAdminStatus({ success: false, message: 'Ingresa un nombre de usuario.' });
+      return;
+    }
+    if (newAdminPassword !== newAdminConfirmPassword) {
+      setAdminStatus({ success: false, message: 'Las contraseñas no coinciden.' });
+      return;
+    }
+
+    setIsCreatingAdmin(true);
+    try {
+      const res = await sqliteService.createAdminUser(newAdminUsuario, newAdminPassword);
+      if (res.success) {
+        setAdminStatus({
+          success: true,
+          message: `El administrador '${newAdminUsuario.trim().toLowerCase()}' fue creado y sincronizado globalmente.`,
+        });
+        setNewAdminUsuario('');
+        setNewAdminPassword('');
+        setNewAdminConfirmPassword('');
+      } else {
+        setAdminStatus({ success: false, message: res.error || 'No se pudo crear el administrador.' });
+      }
+    } finally {
+      setIsCreatingAdmin(false);
     }
   };
 
-  // Delete admin email authorization
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordStatus(null);
+
+    if (newPassword !== confirmNewPassword) {
+      setPasswordStatus({ success: false, message: 'La nueva contraseña y su confirmación no coinciden.' });
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await sqliteService.changeCurrentAdminPassword(currentPassword, newPassword);
+      if (res.success) {
+        setPasswordStatus({
+          success: true,
+          message: 'Tu contraseña se actualizó correctamente.',
+        });
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmNewPassword('');
+      } else {
+        setPasswordStatus({ success: false, message: res.error || 'No se pudo cambiar la contraseña.' });
+      }
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  // Delete admin user
   const handleDeleteAdmin = (admin: Administrador) => {
     setAdminDeleteError(null);
     setDeletingAdmin(admin);
@@ -782,14 +835,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const confirmDeleteAdmin = async () => {
     if (!deletingAdmin) return;
-    const res = await sqliteService.deleteAdminEmail(deletingAdmin.id);
+    const res = await sqliteService.deleteAdminUser(deletingAdmin.id);
     if (res.success) {
-      const email = deletingAdmin.email;
+      const username = deletingAdmin.usuario;
       setDeletingAdmin(null);
       setAdminDeleteError(null);
       setFeedbackMessage({
         type: 'success',
-        text: `Se ha retirado el acceso global al administrador '${email}' correctamente.`
+        text: `Se ha retirado el acceso al administrador '${username}' correctamente.`
       });
       setTimeout(() => setFeedbackMessage(null), 4000);
     } else {
@@ -1352,10 +1405,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div>
                   <h3 className="font-display font-bold text-xl text-[#1F2E24] flex items-center gap-2">
                     <UserCheck className="w-5 h-5 text-[#2E7D32]" />
-                    Administradores autorizados (Global)
+                    Administradores del sistema
                   </h3>
                   <p className="text-xs text-[#4A5A4E] mt-0.5">
-                    Cuentas de Google con acceso sincronizado desde cualquier dispositivo
+                    Cuentas con usuario y contraseña sincronizadas en la base de datos global
                   </p>
                 </div>
                 <span className="text-xs font-bold bg-emerald-100 text-[#174D32] px-2.5 py-1 rounded-full">
@@ -1373,7 +1426,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#1F2E24] truncate">{admin.usuario}</p>
                         <p className="text-[11px] text-[#4A5A4E] truncate">
-                          {admin.email} &bull; {admin.esPrincipal ? 'Administrador Principal' : 'Acceso total global'}
+                          {admin.esPrincipal ? 'Administrador Principal' : `Agregado por ${admin.addedBy || 'admin'}`} &bull; Acceso total global
                         </p>
                       </div>
                     </div>
@@ -1387,7 +1440,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <button
                           onClick={() => handleDeleteAdmin(admin)}
                           className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 transition-colors cursor-pointer border border-rose-200"
-                          title="Revocar acceso"
+                          title="Eliminar administrador"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1398,64 +1451,154 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
-            {/* Autorizar nuevo administrador por correo Google */}
-            <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-[#C5DDCB] shadow-md space-y-5">
-              <div className="border-b border-[#E3F1E6] pb-4">
-                <h3 className="font-display font-bold text-xl text-[#1F2E24] flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-[#2E7D32]" />
-                  Autorizar Administrador
-                </h3>
-                <p className="text-xs text-[#4A5A4E] mt-0.5">
-                  Agrega una cuenta de Google para darle acceso global desde cualquier dispositivo
-                </p>
+            {/* Crear nuevo administrador + Cambiar contraseña */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-white rounded-3xl p-6 sm:p-7 border border-[#C5DDCB] shadow-md space-y-5">
+                <div className="border-b border-[#E3F1E6] pb-4">
+                  <h3 className="font-display font-bold text-xl text-[#1F2E24] flex items-center gap-2">
+                    <UserPlus className="w-5 h-5 text-[#2E7D32]" />
+                    Crear Nuevo Administrador
+                  </h3>
+                  <p className="text-xs text-[#4A5A4E] mt-0.5">
+                    Asigna un usuario y contraseña para ingresar desde cualquier dispositivo
+                  </p>
+                </div>
+
+                {adminStatus && (
+                  <div className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                    adminStatus.success
+                      ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
+                      : 'bg-rose-100 text-rose-950 border border-rose-300'
+                  }`}>
+                    {adminStatus.success ? <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />}
+                    <p>{adminStatus.message}</p>
+                  </div>
+                )}
+
+                <form onSubmit={(e) => { void handleCreateAdmin(e); }} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
+                      Usuario
+                    </label>
+                    <input
+                      type="text"
+                      value={newAdminUsuario}
+                      onChange={(e) => setNewAdminUsuario(e.target.value)}
+                      placeholder="Ej. coordinador1"
+                      required
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
+                      Contraseña (mín. 4 caracteres)
+                    </label>
+                    <input
+                      type="password"
+                      value={newAdminPassword}
+                      onChange={(e) => setNewAdminPassword(e.target.value)}
+                      placeholder="••••"
+                      required
+                      minLength={4}
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
+                      Confirmar contraseña
+                    </label>
+                    <input
+                      type="password"
+                      value={newAdminConfirmPassword}
+                      onChange={(e) => setNewAdminConfirmPassword(e.target.value)}
+                      placeholder="••••"
+                      required
+                      minLength={4}
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isCreatingAdmin}
+                    className="w-full py-3 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white font-bold text-xs shadow-md transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isCreatingAdmin ? 'Creando usuario...' : 'Agregar Administrador'}
+                  </button>
+                </form>
               </div>
 
-              {adminStatus && (
-                <div className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
-                  adminStatus.success
-                    ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
-                    : 'bg-rose-100 text-rose-950 border border-rose-300'
-                }`}>
-                  {adminStatus.success ? <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />}
-                  <p>{adminStatus.message}</p>
-                </div>
-              )}
-
-              <form onSubmit={(e) => { void handleCreateAdmin(e); }} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
-                    Nombre o cargo
-                  </label>
-                  <input
-                    type="text"
-                    value={newAdminNombre}
-                    onChange={(e) => setNewAdminNombre(e.target.value)}
-                    placeholder="Ej. Coordinador Ambiental"
-                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
-                  />
+              <div className="bg-white rounded-3xl p-6 sm:p-7 border border-[#C5DDCB] shadow-md space-y-4">
+                <div className="border-b border-[#E3F1E6] pb-3">
+                  <h3 className="font-display font-bold text-lg text-[#1F2E24]">
+                    Cambiar mi contraseña
+                  </h3>
+                  <p className="text-xs text-[#4A5A4E] mt-0.5">
+                    Actualiza la clave de tu usuario actual ({sqliteService.getCurrentAdminUsername()})
+                  </p>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1.5">
-                    Correo de Google
-                  </label>
-                  <input
-                    type="email"
-                    value={newAdminEmail}
-                    onChange={(e) => setNewAdminEmail(e.target.value)}
-                    placeholder="usuario@gmail.com"
-                    required
-                    className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
-                  />
-                </div>
+                {passwordStatus && (
+                  <div className={`p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                    passwordStatus.success
+                      ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
+                      : 'bg-rose-100 text-rose-950 border border-rose-300'
+                  }`}>
+                    {passwordStatus.success ? <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />}
+                    <p>{passwordStatus.message}</p>
+                  </div>
+                )}
 
-                <button
-                  type="submit"
-                  className="w-full py-3 rounded-full bg-[#2E7D32] hover:bg-[#1B5E20] text-white font-bold text-xs shadow-md transition-colors cursor-pointer"
-                >
-                  Autorizar Correo Administrador
-                </button>
-              </form>
+                <form onSubmit={(e) => { void handleChangePassword(e); }} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Contraseña actual
+                    </label>
+                    <input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      required
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Nueva contraseña
+                    </label>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      required
+                      minLength={4}
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F2E24] uppercase tracking-wider mb-1">
+                      Confirmar nueva contraseña
+                    </label>
+                    <input
+                      type="password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      required
+                      minLength={4}
+                      className="w-full bg-[#F4FBF5] text-[#1F2E24] text-xs rounded-xl px-4 py-2.5 border border-[#C5DDCB] focus:outline-none focus:ring-2 focus:ring-[#4CAF50]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isUpdatingPassword}
+                    className="w-full py-2.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[#174D32] border border-[#C5DDCB] font-bold text-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {isUpdatingPassword ? 'Actualizando...' : 'Actualizar contraseña'}
+                  </button>
+                </form>
+              </div>
             </div>
 
           </div>
@@ -1969,7 +2112,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <p className="text-sm text-[#4A5A4E] mb-5 leading-relaxed">
               ¿Confirmas que deseas retirar el acceso al administrador{' '}
-              <strong className="text-[#1F2E24] font-bold">'{deletingAdmin.email}'</strong>?
+              <strong className="text-[#1F2E24] font-bold">'{deletingAdmin.usuario}'</strong>?
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-2">

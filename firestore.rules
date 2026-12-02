@@ -2,18 +2,14 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net: deny everything by default
+    // Red de seguridad global: denegar todo por defecto
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // --- Helper Primitives ---
+    // --- Primitivas de ayuda ---
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isValidEmailId(id) {
-      return id is string && id.size() >= 3 && id.size() <= 320 && id.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
     }
 
     function incoming() {
@@ -28,25 +24,22 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedEmail() {
-      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    function isPrimaryAdminAuth() {
+      return isSignedIn() &&
+        request.auth.token.firebase.sign_in_provider == 'password' &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'admin@ecoguia.local';
     }
 
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          isVerifiedEmail() && (
-            request.auth.token.email.lower() == 'ximenagamer809@gmail.com' ||
-            exists(/databases/$(database)/documents/admin_emails/$(request.auth.token.email.lower()))
-          )
-        )
+        isPrimaryAdminAuth()
       );
     }
 
-    // --- Validation Blueprints ---
-    // Permite datos sucios/libres (espacios, símbolos, texto en teléfono, campos vacíos)
-    // manteniendo únicamente seguridad de tipos, llaves permitidas y límites máximos de tamaño.
+    // --- Blueprints de validación ---
+    // Permite datos sucios/libres en Buzón Ciudadano manteniendo tipos, llaves exactas y límites de tamaño.
     function isValidSugerencia(data) {
       return data.keys().hasAll([
           'nombre', 'correo', 'telefono', 'profesion', 'mensaje', 'fecha', 'createdAt', 'updatedAt'
@@ -65,21 +58,13 @@ service cloud.firestore {
     }
 
     function isValidAdminUser(data) {
-      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'displayName', 'role', 'addedBy', 'createdAt']) &&
+      return data.keys().hasAll(['usuario', 'email', 'role', 'esPrincipal', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['usuario', 'email', 'role', 'esPrincipal', 'addedBy', 'createdAt']) &&
+        data.usuario is string && data.usuario.size() >= 1 && data.usuario.size() <= 100 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
-        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 200)) &&
         data.role == 'admin' &&
-        (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 320)) &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidAdminEmailInvite(data) {
-      return data.keys().hasAll(['email', 'nombre', 'addedBy', 'createdAt']) &&
-        data.keys().hasOnly(['email', 'nombre', 'addedBy', 'createdAt']) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 320 &&
-        data.nombre is string && data.nombre.size() <= 200 &&
-        data.addedBy is string && data.addedBy.size() <= 320 &&
+        data.esPrincipal is bool &&
+        data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 100 &&
         data.createdAt is timestamp;
     }
 
@@ -91,9 +76,8 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // --- Collection: sugerencias (Buzón Ciudadano Global) ---
+    // --- Colección: sugerencias (Buzón Ciudadano Global) ---
     match /sugerencias/{sugerenciaId} {
-      // Cualquier dispositivo autorizado (admin) lee todos los registros globales sin filtros
       allow get: if isValidId(sugerenciaId) && isAdmin();
       allow list: if isAdmin();
 
@@ -116,7 +100,7 @@ service cloud.firestore {
       allow delete: if isValidId(sugerenciaId) && isAdmin();
     }
 
-    // --- Collection: admins ---
+    // --- Colección: admins (Administradores con usuario y contraseña) ---
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
       allow list: if isAdmin();
@@ -128,29 +112,16 @@ service cloud.firestore {
         isAdmin() &&
         isValidAdminUser(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'addedBy']);
-      allow delete: if isValidId(adminUid) && isAdmin();
-    }
-
-    // --- Collection: admin_emails ---
-    match /admin_emails/{adminEmail} {
-      allow get: if isValidEmailId(adminEmail) && (isAdmin() || (isVerifiedEmail() && request.auth.token.email.lower() == adminEmail));
-      allow list: if isAdmin();
-      allow create: if isValidEmailId(adminEmail) &&
-        isAdmin() &&
-        isValidAdminEmailInvite(incoming()) &&
-        incoming().email == adminEmail &&
-        incoming().createdAt == request.time;
-      allow update: if isValidEmailId(adminEmail) &&
-        isAdmin() &&
-        isValidAdminEmailInvite(incoming()) &&
         incoming().email == existing().email &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nombre']);
-      allow delete: if isValidEmailId(adminEmail) && isAdmin() && adminEmail != 'ximenagamer809@gmail.com';
+        incoming().esPrincipal == existing().esPrincipal &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['usuario', 'role', 'addedBy']);
+      allow delete: if isValidId(adminUid) &&
+        isAdmin() &&
+        (!('esPrincipal' in existing()) || existing().esPrincipal != true) &&
+        request.auth.uid != adminUid;
     }
 
-    // --- Collection: metadata (public stats without PII, and test connection doc) ---
+    // --- Colección: metadata (estadísticas públicas sin PII y prueba de conexión) ---
     match /metadata/stats {
       allow get: if true;
       allow create: if isValidStats(incoming()) &&

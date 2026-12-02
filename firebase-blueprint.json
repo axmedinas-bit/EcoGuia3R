@@ -59,57 +59,35 @@
     },
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Administrador autorizado por UID de Firebase Auth",
+      "description": "Administrador autenticado con usuario y contraseña mediante Firebase Email/Password Auth",
       "type": "object",
       "properties": {
+        "usuario": {
+          "type": "string",
+          "maxLength": 100
+        },
         "email": {
           "type": "string",
           "format": "email",
           "maxLength": 320
-        },
-        "displayName": {
-          "type": "string",
-          "maxLength": 200
         },
         "role": {
           "type": "string",
           "enum": ["admin"]
         },
+        "esPrincipal": {
+          "type": "boolean"
+        },
         "addedBy": {
           "type": "string",
-          "maxLength": 320
+          "maxLength": 100
         },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         }
       },
-      "required": ["email", "role", "createdAt"]
-    },
-    "AdminEmailInvite": {
-      "title": "AdminEmailInvite",
-      "description": "Lista blanca global de correos autorizados para acceder al Panel de Administrador",
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "format": "email",
-          "maxLength": 320
-        },
-        "nombre": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "addedBy": {
-          "type": "string",
-          "maxLength": 320
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["email", "nombre", "addedBy", "createdAt"]
+      "required": ["usuario", "email", "role", "esPrincipal", "addedBy", "createdAt"]
     },
     "MetadataStats": {
       "title": "MetadataStats",
@@ -141,13 +119,7 @@
       "schema": {
         "$ref": "#/entities/AdminUser"
       },
-      "description": "Registro de administradores activos identificados por UID"
-    },
-    "/admin_emails/{adminEmail}": {
-      "schema": {
-        "$ref": "#/entities/AdminEmailInvite"
-      },
-      "description": "Correos electrónicos autorizados para administrar el sistema desde cualquier dispositivo"
+      "description": "Administradores autorizados por UID con nombre de usuario y acceso global"
     },
     "/metadata/{docId}": {
       "schema": {

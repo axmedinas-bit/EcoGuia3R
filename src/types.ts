@@ -11,8 +11,8 @@ export interface Sugerencia {
 
 export interface Administrador {
   id: string;
-  email: string;
   usuario: string;
+  email: string;
   addedBy?: string;
   esPrincipal?: boolean;
 }

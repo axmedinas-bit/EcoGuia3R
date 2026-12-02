@@ -1,34 +1,3 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocFromServer,
-  getDocs,
-  getDocsFromServer,
-  onSnapshot,
-  orderBy,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import {
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  ROOT_ADMIN_EMAIL,
-} from '../firebase';
 import { Sugerencia, Administrador } from '../types';
 
 export interface SugerenciaPayload {
@@ -47,117 +16,66 @@ export interface SaveSugerenciaResult {
   error?: string;
 }
 
-const SUGERENCIAS_COLLECTION = 'sugerencias';
-const ADMIN_EMAILS_COLLECTION = 'admin_emails';
-const ADMINS_COLLECTION = 'admins';
-const STATS_DOC_PATH = 'metadata/stats';
+export interface LoginResult {
+  success: boolean;
+  usuario?: string;
+  error?: string;
+}
 
-const SEED_SUGERENCIAS: Array<{ id: string; data: Omit<Sugerencia, 'id'> }> = [
-  {
-    id: 'seed-1',
-    data: {
-      nombre: 'María Gómez',
-      correo: 'maria.gomez@eco.co',
-      telefono: '+57 300 412 8890',
-      profesion: 'Ingeniera Ambiental',
-      mensaje:
-        'Sería de gran ayuda ubicar un punto de recolección de pilas y bombillos posconsumo en los parques del barrio.',
-      fecha: '2026-10-06 14:32:10',
-      createdAtMs: 1791297130000,
-    },
-  },
-  {
-    id: 'seed-2',
-    data: {
-      nombre: '  Carlos   Rojas ',
-      correo: 'carlos.rojas(at)udea',
-      telefono: 'ext. 402 / no tiene cel',
-      profesion: 'docente  UNIV.',
-      mensaje: 'Muy completa la guía!! Recomiendo agregar afiches descargables   para imprimir.',
-      fecha: '2026-10-07 09:15:22',
-      createdAtMs: 1791364522000,
-    },
-  },
-  {
-    id: 'seed-3',
-    data: {
-      nombre: 'VaLeNtInA cAsTrO',
-      correo: 'valen.castro@gmail.com',
-      telefono: '+57 321-ABC-5512 ##',
-      profesion: '  ing. anbiental / recicladora ',
-      mensaje: 'Me gustaría que compartieran talleres sencillos de compostaje casero.',
-      fecha: '2026-10-08 11:40:05',
-      createdAtMs: 1791459605000,
-    },
-  },
-  {
-    id: 'seed-4',
-    data: {
-      nombre: 'Anonimo 123',
-      correo: '',
-      telefono: '00',
-      profesion: '',
-      mensaje: '   Solo probando registro con campos vacíos y símbolos @#$%   ',
-      fecha: '2026-10-09 16:05:44',
-      createdAtMs: 1791561944000,
-    },
-  },
-  {
-    id: 'seed-5',
-    data: {
-      nombre: '',
-      correo: 'sin_nombre@test',
-      telefono: '',
-      profesion: 'ESTUDIANTE / voluntario',
-      mensaje: '',
-      fecha: '2026-10-10 08:20:11',
-      createdAtMs: 1791620411000,
-    },
-  },
-];
+// Token y usuario mantenidos exclusivamente en memoria JS (sin localStorage/sessionStorage)
+let memoryAuthToken: string | null = null;
+let memoryAdminUsuario: string = 'admin';
+
+const activeSugerenciasRefreshers = new Set<() => Promise<void>>();
+const activeAdminsRefreshers = new Set<() => Promise<void>>();
+const activeStatsRefreshers = new Set<() => Promise<void>>();
 
 function coerceText(value: unknown): string {
   if (value === null || value === undefined) return '';
   return String(value);
 }
 
-function clampString(value: string, maxLen: number): string {
-  return value.length > maxLen ? value.slice(0, maxLen) : value;
+async function apiRequest<T>(
+  url: string,
+  options: RequestInit = {},
+  includeAuth = true
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (includeAuth && memoryAuthToken) {
+    headers.set('Authorization', `Bearer ${memoryAuthToken}`);
+  }
+
+  const res = await fetch(url, {
+    ...options,
+    headers,
+  });
+
+  let data = {} as T;
+  try {
+    data = (await res.json()) as T;
+  } catch {
+    data = {} as T;
+  }
+
+  return { ok: res.ok, status: res.status, data };
 }
 
-function formatNowString(): string {
-  const now = new Date();
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+function notifySugerenciasListeners() {
+  for (const refresh of activeSugerenciasRefreshers) {
+    void refresh();
+  }
+  for (const refreshStats of activeStatsRefreshers) {
+    void refreshStats();
+  }
 }
 
-function mapDocToSugerencia(docId: string, raw: Record<string, unknown>): Sugerencia {
-  let createdAtMs = Date.now();
-  const createdAt = raw.createdAt;
-  if (createdAt instanceof Timestamp) {
-    createdAtMs = createdAt.toMillis();
+function notifyAdminsListeners() {
+  for (const refresh of activeAdminsRefreshers) {
+    void refresh();
   }
-  return {
-    id: docId,
-    nombre: coerceText(raw.nombre),
-    correo: coerceText(raw.correo),
-    telefono: coerceText(raw.telefono),
-    profesion: coerceText(raw.profesion),
-    mensaje: coerceText(raw.mensaje),
-    fecha: coerceText(raw.fecha),
-    createdAtMs,
-  };
-}
-
-function friendlyErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('Missing or insufficient permissions') || raw.includes('PERMISSION_DENIED')) {
-    return 'Permisos insuficientes en la base de datos. Verifica que hayas iniciado sesión con una cuenta autorizada.';
-  }
-  if (raw.includes('unavailable') || raw.includes('offline')) {
-    return 'Sin conexión con la base de datos en la nube. Verifica tu internet e intenta nuevamente.';
-  }
-  return 'No se pudo completar la operación en la base de datos remota.';
 }
 
 /**
@@ -168,61 +86,49 @@ export function validateSugerenciaInput(_input: Omit<SugerenciaPayload, 'id'>): 
   return null;
 }
 
-async function incrementPublicStats(): Promise<void> {
-  const statsRef = doc(db, 'metadata', 'stats');
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(statsRef);
-      if (!snap.exists()) {
-        tx.set(statsRef, {
-          totalSugerencias: 1,
-          seeded: false,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        const current = Number(snap.data().totalSugerencias) || 0;
-        tx.update(statsRef, {
-          totalSugerencias: current + 1,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-  } catch (error) {
-    console.warn('No se pudo actualizar el contador público de estadísticas:', error);
-  }
-}
-
 export const sqliteService = {
   init(): void {
-    // Conexión inicial gestionada mediante Firebase Firestore
+    // Conexión inicial gestionada mediante la API global del servidor + Cloud SQL PostgreSQL
   },
 
   /**
-   * Suscripción en tiempo real al conteo público global (sin PII) para visitantes.
+   * Suscripción en tiempo real (polling periódico + actualización inmediata) al conteo público global.
    */
-  subscribePublicStats(onCountChange: (count: number) => void): Unsubscribe {
-    const statsRef = doc(db, 'metadata', 'stats');
-    return onSnapshot(
-      statsRef,
-      (snap) => {
-        if (snap.exists()) {
-          const total = Number(snap.data().totalSugerencias) || 0;
-          onCountChange(total);
-        } else {
-          onCountChange(0);
-        }
-      },
-      (error) => {
-        console.warn('Listener stats público:', error.message);
+  subscribePublicStats(onCountChange: (count: number) => void): () => void {
+    let active = true;
+
+    const refresh = async () => {
+      if (!active) return;
+      try {
+        const count = await this.fetchPublicStatsOnce();
+        if (active) onCountChange(count);
+      } catch {
+        // Ignorar errores transitorios de red en polling público
       }
-    );
+    };
+
+    activeStatsRefreshers.add(refresh);
+    void refresh();
+    const timer = setInterval(() => {
+      void refresh();
+    }, 5000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      activeStatsRefreshers.delete(refresh);
+    };
   },
 
   async fetchPublicStatsOnce(): Promise<number> {
     try {
-      const snap = await getDocFromServer(doc(db, 'metadata', 'stats'));
-      if (snap.exists()) {
-        return Number(snap.data().totalSugerencias) || 0;
+      const { ok, data } = await apiRequest<{ totalSugerencias?: number }>(
+        '/api/stats',
+        { method: 'GET' },
+        false
+      );
+      if (ok && typeof data.totalSugerencias === 'number') {
+        return data.totalSugerencias;
       }
       return 0;
     } catch {
@@ -231,46 +137,58 @@ export const sqliteService = {
   },
 
   /**
-   * Suscripción en tiempo real a TODA la colección global `sugerencias` (sin filtros por usuario/IP/dispositivo).
+   * Suscripción continua a TODA la colección global `sugerencias` (sin filtros por usuario/IP/dispositivo).
    */
   subscribeSugerencias(
     onData: (items: Sugerencia[]) => void,
     onError?: (msg: string) => void
-  ): Unsubscribe {
-    const q = query(collection(db, SUGERENCIAS_COLLECTION), orderBy('createdAt', 'desc'));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) =>
-          mapDocToSugerencia(d.id, d.data() as Record<string, unknown>)
-        );
-        onData(list);
-      },
-      (error) => {
-        const msg = friendlyErrorMessage(error);
-        if (onError) onError(msg);
-        handleFirestoreError(error, OperationType.LIST, SUGERENCIAS_COLLECTION);
+  ): () => void {
+    let active = true;
+
+    const refresh = async () => {
+      if (!active) return;
+      try {
+        const items = await this.fetchSugerenciasOnce();
+        if (active) onData(items);
+      } catch (error) {
+        if (active && onError) {
+          onError(
+            error instanceof Error
+              ? error.message
+              : 'No se pudieron sincronizar los registros globales.'
+          );
+        }
       }
-    );
+    };
+
+    activeSugerenciasRefreshers.add(refresh);
+    void refresh();
+    const timer = setInterval(() => {
+      void refresh();
+    }, 4000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      activeSugerenciasRefreshers.delete(refresh);
+    };
   },
 
-  /**
-   * Consulta directa al servidor Firestore (útil al enfocar la ventana o pulsar sincronizar).
-   */
   async fetchSugerenciasOnce(): Promise<Sugerencia[]> {
-    try {
-      const q = query(collection(db, SUGERENCIAS_COLLECTION), orderBy('createdAt', 'desc'));
-      const snap = await getDocsFromServer(q);
-      return snap.docs.map((d) =>
-        mapDocToSugerencia(d.id, d.data() as Record<string, unknown>)
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, SUGERENCIAS_COLLECTION);
+    const { ok, data } = await apiRequest<{
+      success?: boolean;
+      items?: Sugerencia[];
+      error?: string;
+    }>('/api/sugerencias', { method: 'GET' }, true);
+
+    if (!ok || !Array.isArray(data.items)) {
+      throw new Error(data.error || 'No se pudieron consultar los registros globales.');
     }
+    return data.items;
   },
 
   /**
-   * Inserta un registro global desde cualquier dispositivo (Buzón Ciudadano o Admin).
+   * Inserta un registro global desde el Buzón Ciudadano público.
    */
   async createSugerencia(
     nombre?: string | null,
@@ -279,206 +197,103 @@ export const sqliteService = {
     profesion?: string | null,
     mensaje?: string | null
   ): Promise<Sugerencia> {
-    const newRef = doc(collection(db, SUGERENCIAS_COLLECTION));
-    const fecha = formatNowString();
-    const cleanPayload = {
-      nombre: clampString(coerceText(nombre), 500),
-      correo: clampString(coerceText(correo), 500),
-      telefono: clampString(coerceText(telefono), 500),
-      profesion: clampString(coerceText(profesion), 500),
-      mensaje: clampString(coerceText(mensaje), 5000),
-      fecha: clampString(fecha, 100),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
+    const { ok, data } = await apiRequest<{
+      success?: boolean;
+      sugerencia?: Sugerencia;
+      error?: string;
+    }>(
+      '/api/sugerencias',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          nombre: coerceText(nombre),
+          correo: coerceText(correo),
+          telefono: coerceText(telefono),
+          profesion: coerceText(profesion),
+          mensaje: coerceText(mensaje),
+        }),
+      },
+      false
+    );
 
-    try {
-      await setDoc(newRef, cleanPayload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `${SUGERENCIAS_COLLECTION}/${newRef.id}`);
+    if (!ok || !data.sugerencia) {
+      throw new Error(data.error || 'No se pudo guardar la sugerencia en la base de datos global.');
     }
 
-    await incrementPublicStats();
-
-    return {
-      id: newRef.id,
-      nombre: cleanPayload.nombre,
-      correo: cleanPayload.correo,
-      telefono: cleanPayload.telefono,
-      profesion: cleanPayload.profesion,
-      mensaje: cleanPayload.mensaje,
-      fecha,
-      createdAtMs: Date.now(),
-    };
+    notifySugerenciasListeners();
+    return data.sugerencia;
   },
 
   /**
-   * Guarda un registro de forma atómica en Firestore (actualiza si ya tiene `id`, o crea uno nuevo sin duplicar).
+   * Guarda un registro de forma atómica en PostgreSQL (actualiza si ya tiene `id`, o crea uno nuevo sin duplicar).
    */
   async saveSugerencia(payload: SugerenciaPayload): Promise<SaveSugerenciaResult> {
-    const rawNombre = clampString(coerceText(payload.nombre), 500);
-    const rawCorreo = clampString(coerceText(payload.correo), 500);
-    const rawTelefono = clampString(coerceText(payload.telefono), 500);
-    const rawProfesion = clampString(coerceText(payload.profesion), 500);
-    const rawMensaje = clampString(coerceText(payload.mensaje), 5000);
-
     try {
-      if (payload.id && typeof payload.id === 'string' && payload.id.trim() !== '') {
-        const docRef = doc(db, SUGERENCIAS_COLLECTION, payload.id);
-        const existingSnap = await getDoc(docRef);
-        const fechaActual = existingSnap.exists()
-          ? coerceText(existingSnap.data().fecha) || formatNowString()
-          : formatNowString();
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        mode?: 'created' | 'updated';
+        sugerencia?: Sugerencia;
+        error?: string;
+      }>(
+        '/api/sugerencias/save',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            id: payload.id ?? null,
+            nombre: coerceText(payload.nombre),
+            correo: coerceText(payload.correo),
+            telefono: coerceText(payload.telefono),
+            profesion: coerceText(payload.profesion),
+            mensaje: coerceText(payload.mensaje),
+          }),
+        },
+        true
+      );
 
-        if (existingSnap.exists()) {
-          await updateDoc(docRef, {
-            nombre: rawNombre,
-            correo: rawCorreo,
-            telefono: rawTelefono,
-            profesion: rawProfesion,
-            mensaje: rawMensaje,
-            fecha: clampString(fechaActual, 100),
-            updatedAt: serverTimestamp(),
-          });
-
-          return {
-            success: true,
-            mode: 'updated',
-            sugerencia: {
-              id: payload.id,
-              nombre: rawNombre,
-              correo: rawCorreo,
-              telefono: rawTelefono,
-              profesion: rawProfesion,
-              mensaje: rawMensaje,
-              fecha: fechaActual,
-            },
-          };
-        }
+      if (!ok || !data.success || !data.sugerencia) {
+        return {
+          success: false,
+          error: data.error || 'No se pudo guardar el registro en la base de datos global.',
+        };
       }
 
-      const newRef = doc(collection(db, SUGERENCIAS_COLLECTION));
-      const fecha = formatNowString();
-      await setDoc(newRef, {
-        nombre: rawNombre,
-        correo: rawCorreo,
-        telefono: rawTelefono,
-        profesion: rawProfesion,
-        mensaje: rawMensaje,
-        fecha,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      await incrementPublicStats();
-
+      notifySugerenciasListeners();
       return {
         success: true,
-        mode: 'created',
-        sugerencia: {
-          id: newRef.id,
-          nombre: rawNombre,
-          correo: rawCorreo,
-          telefono: rawTelefono,
-          profesion: rawProfesion,
-          mensaje: rawMensaje,
-          fecha,
-          createdAtMs: Date.now(),
-        },
+        mode: data.mode,
+        sugerencia: data.sugerencia,
       };
-    } catch (error) {
+    } catch {
       return {
         success: false,
-        error: friendlyErrorMessage(error),
+        error: 'Sin conexión con el servidor de base de datos global.',
       };
     }
   },
 
   async deleteSugerencia(id: string): Promise<{ success: boolean; error?: string }> {
-    const docPath = `${SUGERENCIAS_COLLECTION}/${id}`;
     try {
-      await deleteDoc(doc(db, SUGERENCIAS_COLLECTION, id));
-      try {
-        const statsRef = doc(db, 'metadata', 'stats');
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(statsRef);
-          if (snap.exists()) {
-            const current = Number(snap.data().totalSugerencias) || 0;
-            tx.update(statsRef, {
-              totalSugerencias: Math.max(0, current - 1),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        });
-      } catch {
-        // El listener del panel recalculará el total exacto
+      const { ok, data } = await apiRequest<{ success?: boolean; error?: string }>(
+        `/api/sugerencias/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        true
+      );
+      if (!ok || !data.success) {
+        return { success: false, error: data.error || 'No se pudo eliminar el registro.' };
       }
+      notifySugerenciasListeners();
       return { success: true };
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.DELETE, docPath);
-      } catch {
-        return { success: false, error: friendlyErrorMessage(error) };
-      }
-    }
-  },
-
-  /**
-   * Inicializa las 5 sugerencias semilla una única vez en la base remota si aún no se han sembrado.
-   */
-  async ensureInitialSeed(): Promise<void> {
-    try {
-      const statsRef = doc(db, 'metadata', 'stats');
-      const statsSnap = await getDocFromServer(statsRef);
-      if (statsSnap.exists() && statsSnap.data().seeded === true) {
-        return;
-      }
-
-      const existingSugerencias = await getDocs(collection(db, SUGERENCIAS_COLLECTION));
-      const existingIds = new Set(existingSugerencias.docs.map((d) => d.id));
-
-      for (const seed of SEED_SUGERENCIAS) {
-        if (!existingIds.has(seed.id)) {
-          await setDoc(doc(db, SUGERENCIAS_COLLECTION, seed.id), {
-            nombre: seed.data.nombre,
-            correo: seed.data.correo,
-            telefono: seed.data.telefono,
-            profesion: seed.data.profesion,
-            mensaje: seed.data.mensaje,
-            fecha: seed.data.fecha,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-
-      const finalDocs = await getDocsFromServer(collection(db, SUGERENCIAS_COLLECTION));
-      await setDoc(statsRef, {
-        totalSugerencias: finalDocs.size,
-        seeded: true,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      console.warn('No se pudo inicializar semilla remota:', error);
-    }
-  },
-
-  async syncMetadataTotal(totalSugerencias: number): Promise<void> {
-    try {
-      const statsRef = doc(db, 'metadata', 'stats');
-      const snap = await getDoc(statsRef);
-      const seeded = snap.exists() ? Boolean(snap.data().seeded) : true;
-      const currentTotal = snap.exists() ? Number(snap.data().totalSugerencias) : -1;
-      if (currentTotal !== totalSugerencias) {
-        await setDoc(statsRef, {
-          totalSugerencias,
-          seeded,
-          updatedAt: serverTimestamp(),
-        });
-      }
     } catch {
-      // Silencioso si no hay permisos de admin o está desconectado
+      return { success: false, error: 'Error de red al eliminar el registro.' };
     }
+  },
+
+  async ensureInitialSeed(): Promise<void> {
+    // Semilla inicial ya gestionada en Cloud SQL PostgreSQL
+  },
+
+  async syncMetadataTotal(_totalSugerencias: number): Promise<void> {
+    // El conteo global se calcula directamente en PostgreSQL
   },
 
   async syncDatabase(): Promise<{
@@ -495,7 +310,6 @@ export const sqliteService = {
     });
     try {
       const items = await this.fetchSugerenciasOnce();
-      await this.syncMetadataTotal(items.length);
       return {
         success: true,
         items,
@@ -508,176 +322,176 @@ export const sqliteService = {
         items: [],
         totalSugerencias: 0,
         syncedAt,
-        error: friendlyErrorMessage(error),
+        error:
+          error instanceof Error
+            ? error.message
+            : 'No se pudo sincronizar con la base de datos global.',
       };
     }
   },
 
-  // --- Autenticación y gestión global de administradores ---
-  async signInWithGoogleAdmin(): Promise<{
-    success: boolean;
-    user?: User;
-    error?: string;
-  }> {
+  // --- Autenticación clásica con usuario y contraseña ---
+  async signInWithCredentials(usuario: string, password: string): Promise<LoginResult> {
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const authorized = await this.verifyUserIsAdmin(cred.user);
-      if (!authorized) {
-        await signOut(auth);
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        token?: string;
+        admin?: { id: string; usuario: string; esPrincipal: boolean };
+        error?: string;
+      }>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({ usuario, password }),
+        },
+        false
+      );
+
+      if (!ok || !data.success || !data.token || !data.admin) {
         return {
           success: false,
-          error: `La cuenta "${cred.user.email}" no está autorizada como administrador. Solicita a ${ROOT_ADMIN_EMAIL} que agregue tu correo en el apartado de administradores.`,
+          error: data.error || 'Usuario o contraseña incorrectos.',
         };
       }
-      return { success: true, user: cred.user };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('popup-closed-by-user')) {
-        return { success: false, error: 'Se cerró la ventana de inicio de sesión antes de completar el acceso.' };
-      }
-      if (msg.includes('popup-blocked')) {
-        return { success: false, error: 'El navegador bloqueó la ventana emergente de Google. Por favor permite ventanas emergentes e intenta de nuevo.' };
-      }
-      return { success: false, error: 'No se pudo iniciar sesión con Google.' };
+
+      memoryAuthToken = data.token;
+      memoryAdminUsuario = data.admin.usuario;
+
+      return {
+        success: true,
+        usuario: data.admin.usuario,
+      };
+    } catch {
+      return {
+        success: false,
+        error: 'No se pudo conectar con el servidor de autenticación.',
+      };
     }
   },
 
   async signOutAdmin(): Promise<void> {
-    await signOut(auth);
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' }, true);
+    } catch {
+      // Limpieza local garantizada incluso sin red
+    } finally {
+      memoryAuthToken = null;
+      memoryAdminUsuario = 'admin';
+    }
   },
 
-  async verifyUserIsAdmin(user: User | null): Promise<boolean> {
-    if (!user) return false;
-    const email = (user.email || '').trim().toLowerCase();
-    if (!email || !user.emailVerified) return false;
-
-    if (email === ROOT_ADMIN_EMAIL.toLowerCase()) {
-      // Registrar UID en /admins si aún no existe
-      try {
-        const adminUidRef = doc(db, ADMINS_COLLECTION, user.uid);
-        const snap = await getDoc(adminUidRef);
-        if (!snap.exists()) {
-          await setDoc(adminUidRef, {
-            email,
-            displayName: clampString(user.displayName || 'Administrador Principal', 200),
-            role: 'admin',
-            addedBy: ROOT_ADMIN_EMAIL,
-            createdAt: serverTimestamp(),
-          });
-        }
-      } catch {
-        // Ignorar si ya está cubierto por email raíz
-      }
-      return true;
-    }
-
-    try {
-      const inviteSnap = await getDoc(doc(db, ADMIN_EMAILS_COLLECTION, email));
-      if (inviteSnap.exists()) {
-        const adminUidRef = doc(db, ADMINS_COLLECTION, user.uid);
-        const uidSnap = await getDoc(adminUidRef);
-        if (!uidSnap.exists()) {
-          await setDoc(adminUidRef, {
-            email,
-            displayName: clampString(user.displayName || inviteSnap.data().nombre || email, 200),
-            role: 'admin',
-            addedBy: coerceText(inviteSnap.data().addedBy) || ROOT_ADMIN_EMAIL,
-            createdAt: serverTimestamp(),
-          });
-        }
-        return true;
-      }
-
-      const uidSnap = await getDoc(doc(db, ADMINS_COLLECTION, user.uid));
-      return uidSnap.exists();
-    } catch {
-      return false;
-    }
+  getCurrentAdminUsername(): string {
+    return memoryAdminUsuario;
   },
 
   subscribeAdministradores(
     onData: (admins: Administrador[]) => void,
     onError?: (msg: string) => void
-  ): Unsubscribe {
-    const q = query(collection(db, ADMIN_EMAILS_COLLECTION), orderBy('createdAt', 'asc'));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list: Administrador[] = [
-          {
-            id: ROOT_ADMIN_EMAIL,
-            email: ROOT_ADMIN_EMAIL,
-            usuario: 'Administrador Principal',
-            addedBy: 'Sistema',
-            esPrincipal: true,
-          },
-        ];
+  ): () => void {
+    let active = true;
 
-        for (const d of snapshot.docs) {
-          const data = d.data();
-          const email = coerceText(data.email || d.id).toLowerCase();
-          if (email === ROOT_ADMIN_EMAIL.toLowerCase()) continue;
-          list.push({
-            id: d.id,
-            email,
-            usuario: coerceText(data.nombre) || email,
-            addedBy: coerceText(data.addedBy),
-            esPrincipal: false,
-          });
+    const refresh = async () => {
+      if (!active) return;
+      try {
+        const { ok, data } = await apiRequest<{
+          success?: boolean;
+          admins?: Administrador[];
+          error?: string;
+        }>('/api/administradores', { method: 'GET' }, true);
+
+        if (!ok || !Array.isArray(data.admins)) {
+          throw new Error(data.error || 'No se pudo cargar la lista de administradores.');
         }
-        onData(list);
-      },
-      (error) => {
-        if (onError) onError(friendlyErrorMessage(error));
+        if (active) onData(data.admins);
+      } catch (error) {
+        if (active && onError) {
+          onError(
+            error instanceof Error
+              ? error.message
+              : 'No se pudo cargar la lista de administradores.'
+          );
+        }
       }
-    );
+    };
+
+    activeAdminsRefreshers.add(refresh);
+    void refresh();
+    const timer = setInterval(() => {
+      void refresh();
+    }, 6000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      activeAdminsRefreshers.delete(refresh);
+    };
   },
 
-  async createAdminEmail(emailInput: string, nombreInput: string): Promise<{ success: boolean; error?: string }> {
-    const cleanEmail = emailInput.trim().toLowerCase();
-    const cleanNombre = nombreInput.trim() || cleanEmail;
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return { success: false, error: 'Ingresa un correo de Google válido (ejemplo: usuario@gmail.com).' };
-    }
-    if (cleanEmail === ROOT_ADMIN_EMAIL.toLowerCase()) {
-      return { success: false, error: 'Ese correo ya es el administrador principal del sistema.' };
-    }
-
+  async createAdminUser(
+    usuario: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string }> {
     try {
-      const ref = doc(db, ADMIN_EMAILS_COLLECTION, cleanEmail);
-      const existingSnap = await getDoc(ref);
-      if (existingSnap.exists()) {
-        return { success: false, error: 'Ese correo ya está autorizado como administrador.' };
+      const { ok, data } = await apiRequest<{ success?: boolean; error?: string }>(
+        '/api/administradores',
+        {
+          method: 'POST',
+          body: JSON.stringify({ usuario, password }),
+        },
+        true
+      );
+      if (!ok || !data.success) {
+        return { success: false, error: data.error || 'No se pudo crear el administrador.' };
       }
-
-      await setDoc(ref, {
-        email: cleanEmail,
-        nombre: clampString(cleanNombre, 200),
-        addedBy: clampString(auth.currentUser?.email || ROOT_ADMIN_EMAIL, 320),
-        createdAt: serverTimestamp(),
-      });
+      notifyAdminsListeners();
       return { success: true };
-    } catch (error) {
-      return { success: false, error: friendlyErrorMessage(error) };
+    } catch {
+      return { success: false, error: 'Error de conexión al crear el administrador.' };
     }
   },
 
-  async deleteAdminEmail(emailId: string): Promise<{ success: boolean; error?: string }> {
-    const cleanId = emailId.trim().toLowerCase();
-    if (cleanId === ROOT_ADMIN_EMAIL.toLowerCase()) {
-      return { success: false, error: 'No es posible eliminar al administrador principal.' };
-    }
+  async deleteAdminUser(adminId: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await deleteDoc(doc(db, ADMIN_EMAILS_COLLECTION, cleanId));
+      const { ok, data } = await apiRequest<{ success?: boolean; error?: string }>(
+        `/api/administradores/${encodeURIComponent(adminId)}`,
+        { method: 'DELETE' },
+        true
+      );
+      if (!ok || !data.success) {
+        return { success: false, error: data.error || 'No se pudo eliminar el administrador.' };
+      }
+      notifyAdminsListeners();
       return { success: true };
-    } catch (error) {
-      return { success: false, error: friendlyErrorMessage(error) };
+    } catch {
+      return { success: false, error: 'Error de conexión al eliminar el administrador.' };
+    }
+  },
+
+  async changeCurrentAdminPassword(
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { ok, data } = await apiRequest<{ success?: boolean; error?: string }>(
+        '/api/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newPassword }),
+        },
+        true
+      );
+      if (!ok || !data.success) {
+        return { success: false, error: data.error || 'No se pudo cambiar la contraseña.' };
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Error de conexión al actualizar la contraseña.' };
     }
   },
 
   exportSQLDump(sugerencias: Sugerencia[], administradores: Administrador[] = []): string {
     let dump = `-- =====================================================\n`;
-    dump += `-- Base de Datos SQLite (Respaldo desde Firestore Global) - EcoGuía3R\n`;
+    dump += `-- Base de Datos SQL (Respaldo desde Cloud SQL Global) - EcoGuía3R\n`;
     dump += `-- Generado: ${new Date().toISOString()}\n`;
     dump += `-- =====================================================\n\n`;
 
@@ -699,7 +513,7 @@ export const sqliteService = {
 
     dump += `-- Registros en administradores\n`;
     administradores.forEach((a, index) => {
-      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${index + 1}, '${coerceText(a.email).replace(/'/g, "''")}', 'firebase-google-auth');\n`;
+      dump += `INSERT OR IGNORE INTO administradores (id, usuario, contraseña_hash) VALUES (${index + 1}, '${coerceText(a.usuario).replace(/'/g, "''")}', 'scrypt-protected');\n`;
     });
 
     dump += `\n-- Registros en sugerencias (${sugerencias.length} globales)\n`;
