@@ -25,6 +25,7 @@ export interface LoginResult {
 // Token y usuario mantenidos exclusivamente en memoria JS (sin localStorage/sessionStorage)
 let memoryAuthToken: string | null = null;
 let memoryAdminUsuario: string = 'admin';
+let onUnauthorizedCallback: (() => void) | null = null;
 
 const activeSugerenciasRefreshers = new Set<() => Promise<void>>();
 const activeAdminsRefreshers = new Set<() => Promise<void>>();
@@ -60,6 +61,14 @@ async function apiRequest<T>(
     data = {} as T;
   }
 
+  if (res.status === 401 && includeAuth && memoryAuthToken) {
+    memoryAuthToken = null;
+    memoryAdminUsuario = 'admin';
+    if (onUnauthorizedCallback) {
+      onUnauthorizedCallback();
+    }
+  }
+
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -89,6 +98,10 @@ export function validateSugerenciaInput(_input: Omit<SugerenciaPayload, 'id'>): 
 export const sqliteService = {
   init(): void {
     // Conexión inicial gestionada mediante la API global del servidor + Cloud SQL PostgreSQL
+  },
+
+  setOnUnauthorized(cb: (() => void) | null): void {
+    onUnauthorizedCallback = cb;
   },
 
   /**

@@ -33,6 +33,11 @@ export default function App() {
   // Escucha global de estadísticas públicas desde Cloud SQL
   useEffect(() => {
     sqliteService.init();
+    sqliteService.setOnUnauthorized(() => {
+      setIsAdmin(false);
+      setActiveView((prev) => (prev === 'panel' ? 'home' : prev));
+      showFlash('Tu sesión de administrador expiró o fue cerrada.');
+    });
 
     const unsubStats = sqliteService.subscribePublicStats((count) => {
       setSugerenciasCount(count);
@@ -47,10 +52,11 @@ export default function App() {
     window.addEventListener('focus', handleWindowFocus);
 
     return () => {
+      sqliteService.setOnUnauthorized(null);
       unsubStats();
       window.removeEventListener('focus', handleWindowFocus);
     };
-  }, []);
+  }, [showFlash]);
 
   const handleLoginSuccess = () => {
     setIsAdmin(true);

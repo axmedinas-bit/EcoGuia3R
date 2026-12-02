@@ -1159,7 +1159,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onChange={(e) => setNewNombre(e.target.value)}
                       onBlur={() => {
                         if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
-                          persistNewRecord(false);
+                          void persistNewRecord(false);
                         }
                       }}
                       placeholder="Ej. Laura Mendoza"
@@ -1177,7 +1177,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onChange={(e) => setNewCorreo(e.target.value)}
                       onBlur={() => {
                         if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
-                          persistNewRecord(false);
+                          void persistNewRecord(false);
                         }
                       }}
                       placeholder="laura@ejemplo.com o texto libre"
@@ -1208,7 +1208,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         onChange={(e) => setNewTelefonoLocal(e.target.value)}
                         onBlur={() => {
                           if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
-                            persistNewRecord(false);
+                            void persistNewRecord(false);
                           }
                         }}
                         placeholder="300 412 8890 o texto libre"
@@ -1227,7 +1227,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onChange={(e) => setNewProfesion(e.target.value)}
                       onBlur={() => {
                         if (newNombre !== '' || newCorreo !== '' || newTelefonoLocal !== '' || newProfesion !== '' || newMensaje !== '' || activeNewIdRef.current !== null) {
-                          persistNewRecord(false);
+                          void persistNewRecord(false);
                         }
                       }}
                       placeholder="Ej. Bióloga"
